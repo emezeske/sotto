@@ -1,7 +1,8 @@
 # Sotto agent guide
 
 Sotto is local push-to-talk dictation for Windows: hold Right Ctrl, speak,
-release, and the text is pasted into the focused app. C++20 on plain Win32,
+release, and the text is pasted into the focused app (the right Windows key
+does the same, quoting the selected text first). C++20 on plain Win32,
 with speech recognition through sherpa-onnx. [README.md](README.md) covers
 the design, the threads, and evaluation against Wispr Flow.
 

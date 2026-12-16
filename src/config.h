@@ -24,6 +24,9 @@ struct Config {
   // Hold to dictate. Any other key pressed while it is held cancels, so
   // chords with it still work.
   UINT hotkey_virtual_key = VK_RCONTROL;
+  // The same, but the text selected where the dictation starts is pasted
+  // first, as a quote, for replying to it.
+  UINT reply_hotkey_virtual_key = VK_RWIN;
   // A shorter press is a tap, which starts a hands-free dictation.
   int minimum_hold_milliseconds = 250;
   // A hands-free dictation ends when speech has stopped for this long,

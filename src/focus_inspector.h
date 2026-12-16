@@ -1,6 +1,7 @@
 #pragma once
 
 #include <windows.h>
+#include <wrl/client.h>
 
 #include <condition_variable>
 #include <cstdint>
@@ -13,6 +14,9 @@
 
 #include "history.h"
 
+struct IUIAutomation;
+struct IUIAutomationElement;
+
 namespace sotto {
 
 enum class FocusKind {
@@ -21,6 +25,15 @@ enum class FocusKind {
   kTextInput,
   // Something that would ignore a paste: the desktop, a list, a button.
   kNotTextInput,
+};
+
+struct InspectOptions {
+  // Also read the focused element's selected text, for TakeSelection().
+  bool capture_selection = false;
+  // If what has focus does not take text, give focus back to the text box
+  // that last had it, when that is in the same window: a reply's text was
+  // selected with the mouse, which took focus from the box it goes into.
+  bool return_to_text_box = false;
 };
 
 struct FocusVerdict {
@@ -35,7 +48,9 @@ struct FocusVerdict {
 
 // Asks UI Automation, on a thread of its own, whether the focused element
 // takes text and where its caret is, and watches a text box after a paste to
-// learn what the user changed. UI Automation calls into the focused app's
+// learn what the user changed. For replies, it reads the selected text and
+// gives focus back to the last text box, which it follows through UI
+// Automation's focus events. UI Automation calls into the focused app's
 // process and can stall on a hung app, so it stays off the UI thread and runs
 // with timeouts.
 class FocusInspector {
@@ -52,7 +67,11 @@ class FocusInspector {
   FocusInspector& operator=(FocusInspector&&) = delete;
 
   // Starts inspecting what has keyboard focus now.
-  void Inspect();
+  void Inspect(InspectOptions options = {});
+  // The text selected when an inspection with capture_selection ran,
+  // emptied by the call; empty if nothing was selected or the focused app
+  // does not show its selection to UI Automation.
+  [[nodiscard]] std::string TakeSelection();
   // The verdict on the latest Inspect(), or nothing while it is running.
   [[nodiscard]] std::optional<FocusVerdict> Verdict();
   // Watches the focused text box, which pasted_text was just pasted into,
@@ -63,6 +82,10 @@ class FocusInspector {
 
  private:
   void Run();
+  // From UI Automation's focus events, on a thread of its own.
+  void RememberTextBox(IUIAutomationElement* element);
+  // On the inspector's thread; see InspectOptions::return_to_text_box.
+  void ReturnToTextBox(IUIAutomation* automation);
 
   const std::function<void()> on_verdict_;
   const std::function<void(EditEntry)> on_edit_;
@@ -72,6 +95,14 @@ class FocusInspector {
   uint64_t completed_ = 0;
   bool stopping_ = false;
   FocusVerdict verdict_;
+  // Read at the next inspection, then kept in selection_ until taken, even
+  // when a newer request makes that inspection's verdict stale.
+  bool capture_selection_ = false;
+  bool return_to_text_box_ = false;
+  std::string selection_;
+  // The text box that last had focus, and its top-level window.
+  Microsoft::WRL::ComPtr<IUIAutomationElement> text_box_;
+  HWND text_box_window_ = nullptr;
   // History id and pasted text of a watch to start.
   std::optional<std::pair<std::string, std::string>> watch_request_;
 

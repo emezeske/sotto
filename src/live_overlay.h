@@ -68,9 +68,10 @@ class LiveOverlay {
   LiveOverlay(LiveOverlay&&) = delete;
   LiveOverlay& operator=(LiveOverlay&&) = delete;
 
-  // Starts a dictation. The overlay appears at PlaceNear, or at the bottom of
-  // the screen if that has not come within a moment.
-  void ShowListening();
+  // Starts a dictation, or a reply to the selected text. The overlay appears
+  // at PlaceNear, or at the bottom of the screen if that has not come within
+  // a moment.
+  void ShowListening(bool replying);
   // Where the user is typing, in screen coordinates: a caret, a line or a
   // text box. Nothing means unknown.
   void PlaceNear(const std::optional<RECT>& anchor);
@@ -94,6 +95,7 @@ class LiveOverlay {
   HFONT font_ = nullptr;
   std::optional<RECT> anchor_;
   bool active_ = false;
+  bool replying_ = false;
   bool placed_ = false;
   OverlayText text_;
   std::chrono::steady_clock::time_point shown_at_;

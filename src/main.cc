@@ -85,6 +85,15 @@ struct Application {
 Application* application = nullptr;
 UINT taskbar_created_message = 0;
 
+// Opening the clipboard needs the window, so a restore still pending is done
+// here rather than in the inserter's destructor.
+void DestroyMainWindow() {
+  if (application->inserter->RestorePending()) {
+    application->inserter->RestoreClipboard();
+  }
+  DestroyWindow(application->window);
+}
+
 void HandleTrayMenu() {
   // A copy: the history can change while the menu is open.
   const auto recent = application->history->Recent();
@@ -112,7 +121,7 @@ void HandleTrayMenu() {
       }
       return;
     case TrayIcon::MenuChoice::Kind::kQuit:
-      DestroyWindow(application->window);
+      DestroyMainWindow();
       return;
     case TrayIcon::MenuChoice::Kind::kNone:
       return;
@@ -129,10 +138,10 @@ LRESULT CALLBACK WindowProcedure(HWND window,
   auto& controller = *application->controller;
   switch (message) {
     case kHotkeyDownMessage:
-      controller.OnHotkeyDown();
+      controller.OnHotkeyDown(static_cast<Hotkey>(w_param));
       return 0;
     case kHotkeyUpMessage:
-      controller.OnHotkeyUp();
+      controller.OnHotkeyUp(static_cast<Hotkey>(w_param));
       return 0;
     case kOtherKeyMessage:
       controller.OnOtherKey(static_cast<UINT>(w_param));
@@ -183,7 +192,16 @@ LRESULT CALLBACK WindowProcedure(HWND window,
         controller.CheckRecording();
       } else if (w_param == Controller::kPasteWaitTimerId) {
         controller.OnPasteWaitTimer();
+      } else if (w_param == Controller::kStopTimerId) {
+        KillTimer(window, Controller::kStopTimerId);
+        PostMessageW(window, WM_CLOSE, 0, 0);
       }
+      return 0;
+    case WM_CLOSE:
+      if (controller.StopWhenIdle()) {
+        return 0;
+      }
+      DestroyMainWindow();
       return 0;
     case WM_DESTROY:
       PostQuitMessage(0);
@@ -306,7 +324,8 @@ int Run(HINSTANCE instance, bool debug_console) {
 
   SetTimer(window, kRecordingCheckTimerId, kRecordingCheckIntervalMilliseconds,
            nullptr);
-  if (!InstallKeyboardHook(window, app.config.hotkey_virtual_key)) {
+  if (!InstallKeyboardHook(window, app.config.hotkey_virtual_key,
+                           app.config.reply_hotkey_virtual_key)) {
     Log("Installing the keyboard hook failed (error {})", GetLastError());
     app.controller->Fail();
   }

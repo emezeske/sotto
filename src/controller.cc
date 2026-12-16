@@ -8,10 +8,14 @@
 #include "foreground_app.h"
 #include "keyboard_hook.h"
 #include "log.h"
+#include "reply.h"
 
 namespace sotto {
 
 namespace {
+
+// Longer than this after the last reply, a reply starts a new message.
+constexpr auto kReplyRunLimit = std::chrono::minutes{30};
 
 double MillisecondsBetween(std::chrono::steady_clock::time_point from,
                            std::chrono::steady_clock::time_point to) {
@@ -45,6 +49,9 @@ void Controller::Fail() {
   waiting_result_.reset();
   state_ = State::kFailed;
   parts_.tray.SetState(TrayIcon::State::kFailed);
+  if (stop_when_idle_) {
+    PostMessageW(parts_.window, WM_CLOSE, 0, 0);
+  }
 }
 
 void Controller::OnTranscriberReady(bool loaded) {
@@ -60,7 +67,13 @@ void Controller::OnTranscriberReady(bool loaded) {
   Log("Ready");
 }
 
-void Controller::OnHotkeyDown() {
+void Controller::OnHotkeyDown(Hotkey hotkey) {
+  // The Windows key let go alone would open the Start menu (Alt, the focused
+  // app's menu). Sent from here, not the hook, whose callback only posts; a
+  // tap is slower than this.
+  if (hotkey == Hotkey::kReply) {
+    static_cast<void>(parts_.inserter.PressMenuMask());
+  }
   if (paused_) {
     return;
   }
@@ -68,20 +81,25 @@ void Controller::OnHotkeyDown() {
     Finish();
     return;
   }
+  // Closing once the dictation under way is pasted; nothing new starts.
+  if (stop_when_idle_) {
+    return;
+  }
   if (state_ == State::kFinalizing) {
     // Started once the previous dictation is pasted; the pre-roll still
     // holds the first words, unless finalizing outlasts it.
     pressed_while_finalizing_ = true;
     pressed_while_finalizing_at_ = Clock::now();
+    pressed_while_finalizing_hotkey_ = hotkey;
     return;
   }
   if (state_ != State::kIdle) {
     return;
   }
-  StartRecording(Clock::now());
+  StartRecording(Clock::now(), hotkey);
 }
 
-void Controller::StartRecording(Clock::time_point pressed_at) {
+void Controller::StartRecording(Clock::time_point pressed_at, Hotkey hotkey) {
   // Also retries a microphone that failed or went away since the last time.
   if (!parts_.capture.IsRunning()) {
     parts_.capture.Start();
@@ -92,10 +110,13 @@ void Controller::StartRecording(Clock::time_point pressed_at) {
   state_ = State::kRecording;
   parts_.tray.SetState(TrayIcon::State::kRecording);
   parts_.unpasted.Hide();
-  parts_.overlay.ShowListening();
-  // Finds the caret, so the overlay can sit just above it.
+  active_hotkey_ = hotkey;
+  const auto replying = hotkey == Hotkey::kReply;
+  parts_.overlay.ShowListening(replying);
+  // Finds the caret, so the overlay can sit just above it, and the text to
+  // reply to.
   awaiting_placement_ = true;
-  parts_.focus.Inspect();
+  parts_.focus.Inspect({.capture_selection = replying});
 }
 
 void Controller::OnFocusVerdict() {
@@ -116,9 +137,9 @@ void Controller::OnFocusVerdict() {
   parts_.overlay.PlaceNear(verdict->anchor);
 }
 
-void Controller::OnHotkeyUp() {
+void Controller::OnHotkeyUp(Hotkey hotkey) {
   pressed_while_finalizing_ = false;
-  if (state_ != State::kRecording) {
+  if (state_ != State::kRecording || hotkey != active_hotkey_) {
     return;
   }
   // The key-up of the tap that started a hands-free dictation.
@@ -148,7 +169,8 @@ void Controller::Finish() {
   // Runs alongside the last decode, so it costs no latency. Focus is checked
   // again because the user may have clicked elsewhere while speaking.
   awaiting_placement_ = false;
-  parts_.focus.Inspect();
+  parts_.focus.Inspect(
+      {.return_to_text_box = active_hotkey_ == Hotkey::kReply});
   if (!config_.keep_microphone_open) {
     parts_.capture.Stop();
   }
@@ -229,14 +251,16 @@ void Controller::CheckRecording() {
     }
     return;
   }
-  const auto key_state =
-      GetAsyncKeyState(static_cast<int>(config_.hotkey_virtual_key));
+  const auto virtual_key = active_hotkey_ == Hotkey::kReply
+                               ? config_.reply_hotkey_virtual_key
+                               : config_.hotkey_virtual_key;
+  const auto key_state = GetAsyncKeyState(static_cast<int>(virtual_key));
   if ((static_cast<uint16_t>(key_state) & 0x8000U) != 0) {
     return;
   }
   Log("The hotkey is up but its key-up never arrived; ending the dictation");
   ForgetHotkeyHeld();
-  OnHotkeyUp();
+  OnHotkeyUp(active_hotkey_);
 }
 
 void Controller::OnPartialText(uint64_t utterance_id,
@@ -306,15 +330,32 @@ void Controller::Paste(const UtteranceResult& result) {
   // felt.
   const auto focus = parts_.focus.Verdict().value_or(
       FocusVerdict{FocusKind::kUnknown, "still inspecting"});
+  auto text = result.text;
+  if (active_hotkey_ == Hotkey::kReply) {
+    const auto selection = parts_.focus.TakeSelection();
+    Log("Reply: {}",
+        selection.empty()
+            ? std::string{"nothing selected, or the app does not "
+                          "show its selection to UI Automation"}
+            : std::format("quoting {} characters", selection.size()));
+    const auto follows_reply = reply_window_ == GetForegroundWindow() &&
+                               Clock::now() - replied_at_ < kReplyRunLimit;
+    text = QuotedReply(selection, result.text, follows_reply);
+  }
   auto pasted = false;
   if (focus.kind != FocusKind::kNotTextInput) {
     // No trailing space for a message about to be sent.
     const auto separate = config_.append_trailing_space && !press_enter;
-    pasted = parts_.inserter.Insert(separate ? result.text + ' ' : result.text,
-                                    press_enter);
+    pasted = parts_.inserter.Insert(separate ? text + ' ' : text, press_enter);
   }
   if (!pasted) {
-    parts_.unpasted.Show(result.text);
+    parts_.unpasted.Show(text);
+  }
+  if (pasted && active_hotkey_ == Hotkey::kReply && !press_enter) {
+    reply_window_ = GetForegroundWindow();
+    replied_at_ = Clock::now();
+  } else if (press_enter) {
+    reply_window_ = nullptr;
   }
   const auto hold_milliseconds = MillisecondsBetween(pressed_at_, released_at_);
   const auto release_to_insert_milliseconds =
@@ -366,7 +407,28 @@ void Controller::Cancel(const char* reason) {
   EnterIdle();
 }
 
+bool Controller::StopWhenIdle() {
+  if (state_ != State::kRecording && state_ != State::kFinalizing) {
+    return false;
+  }
+  if (!stop_when_idle_) {
+    // scripts/run.py looks for this line to know it should keep waiting.
+    Log("Asked to stop during a dictation; stopping once it is pasted");
+  }
+  stop_when_idle_ = true;
+  return true;
+}
+
 void Controller::EnterIdle() {
+  if (stop_when_idle_) {
+    state_ = State::kIdle;
+    pressed_while_finalizing_ = false;
+    // After the clipboard is put back (300 ms after a paste) and the app has
+    // long since read the paste.
+    constexpr auto kStopDelayMilliseconds = UINT{500};
+    SetTimer(parts_.window, kStopTimerId, kStopDelayMilliseconds, nullptr);
+    return;
+  }
   if (paused_) {
     state_ = State::kPaused;
     parts_.tray.SetState(TrayIcon::State::kPaused);
@@ -380,7 +442,8 @@ void Controller::EnterIdle() {
     pressed_while_finalizing_ = false;
     // From the real press, so a hold that began while finalizing is not
     // taken for a tap.
-    StartRecording(pressed_while_finalizing_at_);
+    StartRecording(pressed_while_finalizing_at_,
+                   pressed_while_finalizing_hotkey_);
   }
 }
 

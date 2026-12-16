@@ -11,6 +11,7 @@
 #include "config.h"
 #include "focus_inspector.h"
 #include "history.h"
+#include "keyboard_hook.h"
 #include "live_overlay.h"
 #include "text_inserter.h"
 #include "transcriber.h"
@@ -39,10 +40,13 @@ struct ControllerParts {
 // the minimum hold, with no other key) starts a hands-free dictation instead,
 // which ends at a pause in speech, at another tap, or at another key: Esc
 // cancels, Enter pastes and then presses Enter, anything else pastes what was
-// said so far.
+// said so far. The reply hotkey does the same, and pastes the text that was
+// selected when it went down as a quote above the dictation.
 class Controller {
  public:
   static constexpr UINT_PTR kPasteWaitTimerId = 3;
+  // Closes the window, a moment after a deferred stop's paste.
+  static constexpr UINT_PTR kStopTimerId = 4;
 
   Controller(const Config& config, ControllerParts parts);
   ~Controller() = default;
@@ -55,8 +59,8 @@ class Controller {
   // Something Sotto cannot work without failed; the reason is logged.
   void Fail();
   void OnTranscriberReady(bool loaded);
-  void OnHotkeyDown();
-  void OnHotkeyUp();
+  void OnHotkeyDown(Hotkey hotkey);
+  void OnHotkeyUp(Hotkey hotkey);
   // Another key went down: while the hotkey is held, or during a hands-free
   // dictation.
   void OnOtherKey(UINT virtual_key);
@@ -76,6 +80,12 @@ class Controller {
   // Called on the window's WM_TIMER for kPasteWaitTimerId.
   void OnPasteWaitTimer();
 
+  // Asked to close (scripts/run.py, rebuilding): false if nothing is under
+  // way. During a dictation, true, and the window gets WM_CLOSE again once
+  // it is pasted, so a restart never loses what is being said; new
+  // dictations are not started meanwhile.
+  bool StopWhenIdle();
+
   // Paused, the microphone is released and the hotkey ignored. A dictation
   // being transcribed still finishes.
   void SetPaused(bool paused);
@@ -92,7 +102,7 @@ class Controller {
   };
   using Clock = std::chrono::steady_clock;
 
-  void StartRecording(Clock::time_point pressed_at);
+  void StartRecording(Clock::time_point pressed_at, Hotkey hotkey);
   void StartHandsFree();
   // Ends the recording and has the text pasted.
   void Finish();
@@ -118,6 +128,15 @@ class Controller {
   // still held.
   bool pressed_while_finalizing_ = false;
   Clock::time_point pressed_while_finalizing_at_;
+  Hotkey pressed_while_finalizing_hotkey_ = Hotkey::kDictate;
+  // The hotkey that started the current dictation; the other one's key-up
+  // does not end it.
+  Hotkey active_hotkey_ = Hotkey::kDictate;
+  bool stop_when_idle_ = false;
+  // Where the last reply was pasted, and when: another reply there soon
+  // after starts a new paragraph. Forgotten when a message is sent.
+  HWND reply_window_ = nullptr;
+  Clock::time_point replied_at_;
   uint64_t utterance_id_ = 0;
   std::string app_;
   Clock::time_point pressed_at_;

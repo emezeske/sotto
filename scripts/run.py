@@ -5,14 +5,16 @@ Usage:
   uv run scripts/run.py           # stop the running Sotto, build, start
   uv run scripts/run.py --stop    # only stop it
 
-A running Sotto is asked to quit by posting WM_CLOSE to its main window, the
-same path as Quit in its tray menu, so it removes its tray icon and logs
-"Stopped". If it has not exited after ten seconds it is killed, which is
-reported because it means shutdown hangs: a bug to fix. The new build starts
-detached from this script.
+A running Sotto is asked to quit by posting WM_CLOSE to its main window, so it
+removes its tray icon and logs "Stopped". During a dictation it first finishes
+and pastes it, which a hands-free dictation can take minutes to do; its log
+says so, and this script waits. Otherwise, if it has not exited after ten
+seconds it is killed, which is reported because it means shutdown hangs: a bug
+to fix. The new build starts detached from this script.
 """
 
 import ctypes
+import os
 import subprocess
 import sys
 import time
@@ -20,6 +22,10 @@ from ctypes import wintypes
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+LOG = Path(os.environ["LOCALAPPDATA"]) / "Sotto" / "sotto.log"
+DEFERRED_STOP = "Asked to stop during a dictation"
+# A hands-free dictation's ten-minute limit, and its transcription.
+DICTATION_TIMEOUT_SECONDS = 11 * 60.0
 EXECUTABLE = REPO_ROOT / "build" / "sotto.exe"
 WINDOW_CLASS = "SottoWindow"
 WM_CLOSE = 0x0010
@@ -47,13 +53,37 @@ def sotto_running() -> bool:
   return "sotto.exe" in listing.stdout
 
 
+def log_size() -> int:
+  try:
+    return LOG.stat().st_size
+  except OSError:
+    return 0
+
+
+def deferred_since(offset: int) -> bool:
+  """Whether Sotto logged, after offset, that it stops after a dictation."""
+  try:
+    with open(LOG, "rb") as log:
+      log.seek(offset)
+      return DEFERRED_STOP.encode() in log.read()
+  except OSError:
+    return False
+
+
 def stop() -> None:
   window = user32.FindWindowW(WINDOW_CLASS, None)
+  offset = log_size()
   if window:
     user32.PostMessageW(window, WM_CLOSE, 0, 0)
-  deadline = time.monotonic() + STOP_TIMEOUT_SECONDS
+  started = time.monotonic()
+  deadline = started + STOP_TIMEOUT_SECONDS
+  announced = False
   while sotto_running() and time.monotonic() < deadline:
     time.sleep(0.2)
+    if not announced and deferred_since(offset):
+      print("Sotto is finishing a dictation; waiting until it is pasted.")
+      deadline = started + DICTATION_TIMEOUT_SECONDS
+      announced = True
   if sotto_running():
     print(
       f"Sotto did not exit within {STOP_TIMEOUT_SECONDS:g} s of WM_CLOSE; "

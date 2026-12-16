@@ -144,11 +144,12 @@ LiveOverlay::~LiveOverlay() {
   }
 }
 
-void LiveOverlay::ShowListening() {
+void LiveOverlay::ShowListening(bool replying) {
   if (window_ == nullptr) {
     return;
   }
   active_ = true;
+  replying_ = replying;
   placed_ = false;
   anchor_.reset();
   text_.Clear();
@@ -338,7 +339,8 @@ void LiveOverlay::Paint() {
     const auto level = static_cast<BYTE>(std::lround(
         kPulseDimmest + ((kPulseBrightest - kPulseDimmest) * phase)));
     SetTextColor(dc, RGB(level, level, level));
-    DrawTextW(dc, L"Listening", -1, &text_area, DT_SINGLELINE | DT_NOPREFIX);
+    DrawTextW(dc, replying_ ? L"Replying" : L"Listening", -1, &text_area,
+              DT_SINGLELINE | DT_NOPREFIX);
   } else {
     // When the text outgrows the overlay, its top scrolls out of view so
     // the newest words stay visible.

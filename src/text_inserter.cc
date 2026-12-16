@@ -178,6 +178,14 @@ bool TextInserter::Insert(const std::string& utf8_text, bool press_enter) {
   return SendKeys(std::span{paste}.first(press_enter ? 6 : 4));
 }
 
+bool TextInserter::PressMenuMask() {
+  // Unassigned in the virtual-key table.
+  constexpr auto kUnassignedKey = WORD{0xE8};
+  const auto mask = std::array{KeyEvent(kUnassignedKey, false),
+                               KeyEvent(kUnassignedKey, true)};
+  return SendKeys(mask);
+}
+
 bool TextInserter::PressEnter() {
   const auto enter =
       std::array{KeyEvent(VK_RETURN, false), KeyEvent(VK_RETURN, true)};

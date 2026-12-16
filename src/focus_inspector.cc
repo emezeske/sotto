@@ -6,6 +6,7 @@
 #include <ole2.h>
 #include <uiautomation.h>
 #include <wrl/client.h>
+#include <wrl/implements.h>
 
 #include <algorithm>
 #include <array>
@@ -15,9 +16,13 @@
 
 #include "edit_tracker.h"
 #include "log.h"
+#include "reply.h"
 #include "text_encoding.h"
 
+using Microsoft::WRL::ClassicCom;
 using Microsoft::WRL::ComPtr;
+using Microsoft::WRL::RuntimeClass;
+using Microsoft::WRL::RuntimeClassFlags;
 
 namespace sotto {
 
@@ -200,6 +205,256 @@ std::optional<RECT> SmallElement(IUIAutomationElement* element) {
   return OnScreen(bounds);
 }
 
+// Somewhere to type: an edit control, not read-only, not a password. A
+// document (a page, an LLM's answer) is not one, even with a text pattern.
+bool IsTextBox(IUIAutomationElement* element) {
+  auto control_type = CONTROLTYPEID{0};
+  if (FAILED(element->get_CurrentControlType(&control_type)) ||
+      control_type != UIA_EditControlTypeId ||
+      BooleanProperty(element, UIA_IsPasswordPropertyId)) {
+    return false;
+  }
+  return !(BooleanProperty(element, UIA_IsValuePatternAvailablePropertyId) &&
+           BooleanProperty(element, UIA_ValueIsReadOnlyPropertyId));
+}
+
+HWND ForegroundTopLevelWindow() {
+  return GetAncestor(GetForegroundWindow(), GA_ROOT);
+}
+
+// Hands each focus change to the inspector; called on a UI Automation
+// thread.
+class FocusChangedHandler
+    : public RuntimeClass<RuntimeClassFlags<ClassicCom>,
+                          IUIAutomationFocusChangedEventHandler> {
+ public:
+  explicit FocusChangedHandler(
+      std::function<void(IUIAutomationElement*)> on_focus)
+      : on_focus_(std::move(on_focus)) {}
+
+  STDMETHODIMP HandleFocusChangedEvent(IUIAutomationElement* sender) override {
+    if (sender != nullptr) {
+      on_focus_(sender);
+    }
+    return S_OK;
+  }
+
+ private:
+  std::function<void(IUIAutomationElement*)> on_focus_;
+};
+
+// Whether text enclosed by this element belongs to a control rather than to
+// what was written: a button, an icon, a menu item or a text box (whose
+// placeholder a web page may draw as text), here or a few levels up.
+bool IsInsideControl(IUIAutomationTreeWalker* walker,
+                     IUIAutomationElement* element) {
+  constexpr auto kLevels = 3;
+  auto current = ComPtr<IUIAutomationElement>{element};
+  for (auto level = 0; level < kLevels && current != nullptr; ++level) {
+    auto control_type = CONTROLTYPEID{0};
+    if (SUCCEEDED(current->get_CurrentControlType(&control_type)) &&
+        (control_type == UIA_ButtonControlTypeId ||
+         control_type == UIA_ImageControlTypeId ||
+         control_type == UIA_MenuItemControlTypeId ||
+         control_type == UIA_ToolBarControlTypeId ||
+         control_type == UIA_EditControlTypeId)) {
+      return true;
+    }
+    auto parent = ComPtr<IUIAutomationElement>{};
+    if (FAILED(walker->GetParentElement(current.Get(), &parent)) ||
+        parent == nullptr) {
+      return false;
+    }
+    // Text directly in the document is never a control's.
+    if (SUCCEEDED(parent->get_CurrentControlType(&control_type)) &&
+        control_type == UIA_DocumentControlTypeId) {
+      return false;
+    }
+    current = parent;
+  }
+  return false;
+}
+
+// The range's text, a line at a time, leaving out lines that belong to
+// controls (see IsInsideControl); dropped counts those lines.
+std::wstring TextOutsideControls(IUIAutomationTextRange* range,
+                                 IUIAutomationTreeWalker* walker,
+                                 int& dropped) {
+  constexpr auto kMaximumLines = 2000;
+  auto text = std::wstring{};
+  auto cursor = ComPtr<IUIAutomationTextRange>{};
+  if (FAILED(range->Clone(&cursor)) || cursor == nullptr ||
+      FAILED(cursor->MoveEndpointByRange(TextPatternRangeEndpoint_End,
+                                         cursor.Get(),
+                                         TextPatternRangeEndpoint_Start))) {
+    return {};
+  }
+  for (auto lines = 0; lines < kMaximumLines; ++lines) {
+    auto line = ComPtr<IUIAutomationTextRange>{};
+    auto moved = 0;
+    if (FAILED(cursor->Clone(&line)) || line == nullptr ||
+        FAILED(line->MoveEndpointByUnit(TextPatternRangeEndpoint_End,
+                                        TextUnit_Line, 1, &moved)) ||
+        moved == 0) {
+      break;
+    }
+    // Some apps report a move that goes nowhere at the end of a line; that
+    // is the end of the walk, not another line.
+    auto advanced = 0;
+    line->CompareEndpoints(TextPatternRangeEndpoint_End, cursor.Get(),
+                           TextPatternRangeEndpoint_Start, &advanced);
+    if (advanced <= 0) {
+      // Stuck short of the selection's end: the whole selection is safer
+      // than a quote cut off here.
+      auto short_of_end = 0;
+      cursor->CompareEndpoints(TextPatternRangeEndpoint_Start, range,
+                               TextPatternRangeEndpoint_End, &short_of_end);
+      if (short_of_end < 0) {
+        return {};
+      }
+      break;
+    }
+    auto past_end = 0;
+    line->CompareEndpoints(TextPatternRangeEndpoint_End, range,
+                           TextPatternRangeEndpoint_End, &past_end);
+    if (past_end > 0) {
+      line->MoveEndpointByRange(TextPatternRangeEndpoint_End, range,
+                                TextPatternRangeEndpoint_End);
+    }
+    auto enclosing = ComPtr<IUIAutomationElement>{};
+    BSTR line_text = nullptr;
+    if (SUCCEEDED(line->GetText(kMaximumTextCharacters, &line_text)) &&
+        line_text != nullptr) {
+      const auto in_control =
+          SUCCEEDED(line->GetEnclosingElement(&enclosing)) &&
+          enclosing != nullptr && IsInsideControl(walker, enclosing.Get());
+      if (in_control) {
+        dropped += SysStringLen(line_text) > 0 ? 1 : 0;
+      } else {
+        text.append(line_text, SysStringLen(line_text));
+      }
+      SysFreeString(line_text);
+    }
+    if (past_end >= 0) {
+      break;
+    }
+    cursor->MoveEndpointByRange(TextPatternRangeEndpoint_Start, line.Get(),
+                                TextPatternRangeEndpoint_End);
+    cursor->MoveEndpointByRange(TextPatternRangeEndpoint_End, line.Get(),
+                                TextPatternRangeEndpoint_End);
+  }
+  return text;
+}
+
+// The labels of the buttons, images and menu items anywhere in the
+// document, for lines the line check missed.
+std::vector<std::string> ControlLabels(IUIAutomation* automation,
+                                       IUIAutomationElement* document) {
+  auto labels = std::vector<std::string>{};
+  auto conditions = std::array<ComPtr<IUIAutomationCondition>, 3>{};
+  const auto types = std::array{UIA_ButtonControlTypeId, UIA_ImageControlTypeId,
+                                UIA_MenuItemControlTypeId};
+  for (auto index = size_t{0}; index < types.size(); ++index) {
+    auto type = VARIANT{};
+    type.vt = VT_I4;
+    type.lVal = types[index];
+    if (FAILED(automation->CreatePropertyCondition(UIA_ControlTypePropertyId,
+                                                   type, &conditions[index]))) {
+      return labels;
+    }
+  }
+  auto either = ComPtr<IUIAutomationCondition>{};
+  auto controls = ComPtr<IUIAutomationCondition>{};
+  auto found = ComPtr<IUIAutomationElementArray>{};
+  if (FAILED(automation->CreateOrCondition(conditions[0].Get(),
+                                           conditions[1].Get(), &either)) ||
+      FAILED(automation->CreateOrCondition(either.Get(), conditions[2].Get(),
+                                           &controls)) ||
+      FAILED(document->FindAll(TreeScope_Subtree, controls.Get(), &found)) ||
+      found == nullptr) {
+    return labels;
+  }
+  auto count = 0;
+  found->get_Length(&count);
+  for (auto index = 0; index < count; ++index) {
+    auto control = ComPtr<IUIAutomationElement>{};
+    BSTR name = nullptr;
+    if (FAILED(found->GetElement(index, &control)) || control == nullptr ||
+        FAILED(control->get_CurrentName(&name)) || name == nullptr) {
+      continue;
+    }
+    labels.push_back(Narrow(std::wstring{name, SysStringLen(name)}));
+    SysFreeString(name);
+  }
+  return labels;
+}
+
+// The selected text of the focused element, or of the nearest ancestor that
+// has text: in a web page, focus can rest on a container (a message, a
+// region) while the selection belongs to the document around it. Ranges are
+// joined by newlines; empty if there is none, it is a password, or the app
+// does not show it.
+std::string SelectedText(IUIAutomation* automation) {
+  // A page's document is rarely more than this far above its focus.
+  constexpr auto kMaximumAncestors = 30;
+  auto element = ComPtr<IUIAutomationElement>{};
+  auto walker = ComPtr<IUIAutomationTreeWalker>{};
+  if (FAILED(automation->GetFocusedElement(&element)) || element == nullptr ||
+      BooleanProperty(element.Get(), UIA_IsPasswordPropertyId) ||
+      FAILED(automation->get_RawViewWalker(&walker)) || walker == nullptr) {
+    return {};
+  }
+  auto pattern = ComPtr<IUIAutomationTextPattern>{};
+  for (auto level = 0; level <= kMaximumAncestors && element != nullptr;
+       ++level) {
+    if (SUCCEEDED(element->GetCurrentPatternAs(UIA_TextPatternId,
+                                               IID_PPV_ARGS(&pattern))) &&
+        pattern != nullptr) {
+      break;
+    }
+    auto parent = ComPtr<IUIAutomationElement>{};
+    if (FAILED(walker->GetParentElement(element.Get(), &parent))) {
+      break;
+    }
+    element = parent;
+  }
+  auto ranges = ComPtr<IUIAutomationTextRangeArray>{};
+  if (pattern == nullptr || FAILED(pattern->GetSelection(&ranges)) ||
+      ranges == nullptr) {
+    return {};
+  }
+  auto count = 0;
+  ranges->get_Length(&count);
+  auto selection = std::wstring{};
+  auto dropped = 0;
+  for (auto index = 0; index < count; ++index) {
+    auto range = ComPtr<IUIAutomationTextRange>{};
+    if (FAILED(ranges->GetElement(index, &range)) || range == nullptr) {
+      continue;
+    }
+    if (!selection.empty()) {
+      selection += L'\n';
+    }
+    auto text = TextOutsideControls(range.Get(), walker.Get(), dropped);
+    // An app whose ranges cannot be walked by line still gives the whole.
+    BSTR whole = nullptr;
+    if (text.empty() &&
+        SUCCEEDED(range->GetText(kMaximumTextCharacters, &whole)) &&
+        whole != nullptr) {
+      text.assign(whole, SysStringLen(whole));
+      SysFreeString(whole);
+    }
+    selection += text;
+  }
+  if (selection.empty()) {
+    return {};
+  }
+  const auto cleaned = WithoutControls(
+      Narrow(selection), ControlLabels(automation, element.Get()));
+  Log("Reply: left out {} lines of controls from the selection", dropped);
+  return cleaned;
+}
+
 FocusVerdict InspectFocus(IUIAutomation* automation) {
   const auto foreground = GetForegroundWindow();
   if (foreground == nullptr) {
@@ -266,12 +521,80 @@ FocusInspector::~FocusInspector() {
   thread_.join();
 }
 
-void FocusInspector::Inspect() {
+void FocusInspector::Inspect(InspectOptions options) {
   {
     const auto lock = std::scoped_lock{mutex_};
     ++requested_;
+    if (options.capture_selection) {
+      capture_selection_ = true;
+      selection_.clear();
+    }
+    return_to_text_box_ = return_to_text_box_ || options.return_to_text_box;
   }
   wake_.notify_one();
+}
+
+void FocusInspector::RememberTextBox(IUIAutomationElement* element) {
+  if (!IsTextBox(element)) {
+    return;
+  }
+  const auto window = ForegroundTopLevelWindow();
+  const auto lock = std::scoped_lock{mutex_};
+  text_box_ = element;
+  text_box_window_ = window;
+}
+
+void FocusInspector::ReturnToTextBox(IUIAutomation* automation) {
+  auto focused = ComPtr<IUIAutomationElement>{};
+  if (SUCCEEDED(automation->GetFocusedElement(&focused)) &&
+      focused != nullptr && IsTextBox(focused.Get())) {
+    return;
+  }
+  auto box = ComPtr<IUIAutomationElement>{};
+  auto window = HWND{nullptr};
+  {
+    const auto lock = std::scoped_lock{mutex_};
+    box = text_box_;
+    window = text_box_window_;
+  }
+  if (box == nullptr) {
+    Log("Focus: no text box has had focus to return the reply to");
+    return;
+  }
+  if (window != ForegroundTopLevelWindow()) {
+    Log("Focus: the last text box is in another window; the reply goes "
+        "where focus is");
+    return;
+  }
+  const auto result = box->SetFocus();
+  if (FAILED(result)) {
+    Log("Focus: returning to the last text box failed ({})",
+        HresultString(result));
+    return;
+  }
+  // A web page moves its focus a moment after being asked; the paste waits
+  // for this inspection, so wait for the focus to arrive.
+  constexpr auto kArrivalWait = std::chrono::milliseconds{150};
+  constexpr auto kArrivalPoll = std::chrono::milliseconds{10};
+  const auto deadline = Clock::now() + kArrivalWait;
+  while (Clock::now() < deadline) {
+    focused.Reset();
+    if (SUCCEEDED(automation->GetFocusedElement(&focused)) &&
+        focused != nullptr && IsTextBox(focused.Get())) {
+      Log("Focus: returned to the last text box for the reply");
+      return;
+    }
+    std::this_thread::sleep_for(kArrivalPoll);
+  }
+  Log("Focus: asked the last text box to take focus, but focus stayed on "
+      "{}",
+      focused != nullptr ? LocalizedControlType(focused.Get())
+                         : std::string{"nothing"});
+}
+
+std::string FocusInspector::TakeSelection() {
+  const auto lock = std::scoped_lock{mutex_};
+  return std::exchange(selection_, std::string{});
 }
 
 void FocusInspector::Watch(std::string history_id, std::string pasted_text) {
@@ -309,6 +632,16 @@ void FocusInspector::Run() {
         kTransactionTimeoutMilliseconds);
   }
 
+  const auto focus_handler = Microsoft::WRL::Make<FocusChangedHandler>(
+      [this](IUIAutomationElement* element) { RememberTextBox(element); });
+  const auto watching_focus = automation != nullptr &&
+                              focus_handler != nullptr &&
+                              SUCCEEDED(automation->AddFocusChangedEventHandler(
+                                  nullptr, focus_handler.Get()));
+  if (automation != nullptr && !watching_focus) {
+    Log("Focus: watching focus changes failed; replies paste where focus is");
+  }
+
   auto watch = std::optional<ActiveWatch>{};
   const auto end_watch = [&watch, this](std::string_view reason) {
     const auto watched_seconds =
@@ -328,6 +661,8 @@ void FocusInspector::Run() {
 
   for (;;) {
     auto inspect = false;
+    auto capture = false;
+    auto return_to_text_box = false;
     auto request = uint64_t{0};
     auto new_watch = std::optional<std::pair<std::string, std::string>>{};
     {
@@ -346,6 +681,8 @@ void FocusInspector::Run() {
       }
       inspect = requested_ != completed_;
       request = requested_;
+      capture = std::exchange(capture_selection_, false);
+      return_to_text_box = std::exchange(return_to_text_box_, false);
       new_watch = std::exchange(watch_request_, std::nullopt);
     }
 
@@ -404,6 +741,15 @@ void FocusInspector::Run() {
       continue;
     }
 
+    // First, before the user can move focus to where the reply goes.
+    if (capture && automation != nullptr) {
+      auto selection = SelectedText(automation.Get());
+      const auto lock = std::scoped_lock{mutex_};
+      selection_ = std::move(selection);
+    }
+    if (return_to_text_box && automation != nullptr) {
+      ReturnToTextBox(automation.Get());
+    }
     auto verdict = automation != nullptr
                        ? InspectFocus(automation.Get())
                        : FocusVerdict{FocusKind::kUnknown, "no UI Automation"};
@@ -425,6 +771,13 @@ void FocusInspector::Run() {
   // A watch still running at exit is dropped unrecorded; its element is
   // released here, while COM is still initialized.
   watch.reset();
+  if (watching_focus) {
+    automation->RemoveFocusChangedEventHandler(focus_handler.Get());
+  }
+  {
+    const auto lock = std::scoped_lock{mutex_};
+    text_box_.Reset();
+  }
   automation_with_timeouts.Reset();
   automation.Reset();
   if (SUCCEEDED(com_result)) {

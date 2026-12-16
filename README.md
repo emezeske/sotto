@@ -40,6 +40,21 @@ paste. Any other key reaches the app and then pastes what you have said so
 far. Saying nothing within 5 s cancels quietly, and a hands-free dictation
 always ends after 10 minutes.
 
+The right Windows key works the same way, held or tapped, but replies: the
+text selected where it went down (an LLM's answer, say) is pasted first as a
+Markdown quote, then a blank line, then what you said. Select with the
+mouse, press it, speak, and release or pause: selecting took focus from the
+box you are replying in, so if what has focus at the end does not take text,
+the reply goes to the text box that last had focus in the same window (never
+another window, which would be confusing). Further replies in the same box
+start with a blank line, so a reply to several points reads as quote,
+answer, quote, answer; sending the message starts afresh. The selection is
+read through UI Automation, so nothing is copied and nothing happens in a
+terminal with no selection; an app that does not show its selection that way
+gets the dictation alone, and the log says so. Sotto presses an unassigned
+key when the Windows key goes down, so letting it go does not open the Start
+menu.
+
 While you speak, a strip just above the text cursor (or at the bottom of the
 screen, if the cursor cannot be found) shows the text so far: white for what
 is final, grey for the phrase still being spoken, which a second copy of the
@@ -94,7 +109,9 @@ One process, six threads:
   UI Automation, to place the overlay; at key-up, asks whether the focused
   element takes text, alongside the last decode so it costs no latency (a
   verdict not ready in time counts as "takes text"); after a paste, watches
-  the text box for edits.
+  the text box for edits. For a reply, it also reads the selection at
+  key-down and, at key-up, returns focus to the last text box, which it
+  knows from UI Automation's focus events.
 - **History thread**: encodes the audio and appends the history files, so a
   slow disk never holds up the UI thread.
 - **Preview thread**: its own copy of the model, decoding the phrase still

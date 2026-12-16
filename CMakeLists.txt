@@ -76,6 +76,7 @@ add_library(sotto_core STATIC
   src/login_startup.cc
   src/popup_style.cc
   src/preview_decoder.cc
+  src/reply.cc
   src/speech_models.cc
   src/text_encoding.cc
   src/text_inserter.cc
@@ -114,6 +115,7 @@ add_executable(sotto_tests
   src/keyboard_hook_test.cc
   src/live_overlay_test.cc
   src/ogg_opus_test.cc
+  src/reply_test.cc
   src/speech_models_test.cc
   src/testing/temp_directory.cc
   src/testing/test_audio.cc

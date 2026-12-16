@@ -13,6 +13,35 @@ history.
   DPI-aware may map to the wrong place on a scaled display; restoring the
   clipboard may add a duplicate entry to Win+V history.
 
+## Ideas
+
+Features wanted but not yet designed, most wanted first.
+
+- **Attach other context by key.** Like the right Windows key's reply, a key that adds
+  the focused file's path, or a screenshot of the active window: Claude
+  Code accepts pasted images, so "why does this look wrong?" with a
+  screenshot becomes one keystroke.
+- **Vocabulary from the project in focus.** When the focused window is VS
+  Code on a repo, add its file names, symbols and commands as temporary
+  hotwords, so code names come out right instead of being typed by hand.
+- **Spoken file paths and code names.** "source slash speech underscore
+  models dot cc" becomes `src/speech_models.cc`, "camel case on paste wait
+  timer" becomes `OnPasteWaitTimer`, matched against the repo's real files
+  so nothing is invented.
+- **Voice shortcuts.** "slash polish" types `/polish`, "deep review" types
+  `/deep-review`; carry over the Wispr snippets in the export
+  (`wispr\snippets.json`).
+- **Dictionary suggestions from corrections.** Edits captured as
+  `corrected` show repeated fixes ("silly row" to "Silero", three
+  times); list them now and then for one-click addition to
+  `dictionary.txt`.
+- **More ground truth.** Now and then, a short review page on Sotto's own
+  recordings, like the one behind `%LOCALAPPDATA%\Sotto\eval\reference.jsonl`,
+  so evaluations can score against verified text and, in time, a fine-tune
+  of Parakeet on this voice and vocabulary becomes possible.
+- **"Scratch that".** A voice command or key that removes the last paste in
+  one go, since Ctrl+Z does not do that reliably in every app.
+
 ## Behind the scenes
 
 - **Paste off the UI thread.** Not seen in use so far. Snapshotting the

@@ -1,5 +1,6 @@
 #include "keyboard_hook.h"
 
+#include <array>
 #include <bitset>
 
 #include "log.h"
@@ -12,8 +13,9 @@ namespace {
 // thread that installed the hook touches it.
 HHOOK hook = nullptr;
 HWND hook_target = nullptr;
-UINT hotkey = 0;
-bool hotkey_held = false;
+// Indexed by Hotkey.
+std::array<UINT, 2> hotkeys{};
+std::array<bool, 2> hotkeys_held{};
 bool watching_all_keys = false;
 // Keys whose key-down was swallowed, so that their key-up is too.
 std::bitset<256> swallowed;
@@ -42,17 +44,22 @@ bool HandleKeyEvent(WPARAM message, const KBDLLHOOKSTRUCT& event) {
     swallowed.reset(key);
     return true;
   }
-  if (event.vkCode == hotkey) {
+  for (auto which = size_t{0}; which < hotkeys.size(); ++which) {
+    if (event.vkCode != hotkeys[which]) {
+      continue;
+    }
     // Key repeat sends more key-downs while held; only the first counts.
-    if (is_down && !hotkey_held) {
-      hotkey_held = true;
-      PostMessageW(hook_target, kHotkeyDownMessage, 0, 0);
-    } else if (!is_down && hotkey_held) {
-      hotkey_held = false;
-      PostMessageW(hook_target, kHotkeyUpMessage, 0, 0);
+    auto& held = hotkeys_held[which];
+    if (is_down && !held) {
+      held = true;
+      PostMessageW(hook_target, kHotkeyDownMessage, which, 0);
+    } else if (!is_down && held) {
+      held = false;
+      PostMessageW(hook_target, kHotkeyUpMessage, which, 0);
     }
     return false;
   }
+  const auto hotkey_held = hotkeys_held[0] || hotkeys_held[1];
   if (!is_down || !(hotkey_held || watching_all_keys)) {
     return false;
   }
@@ -86,9 +93,11 @@ LRESULT CALLBACK LowLevelKeyboardProcedure(int code,
 
 }  // namespace
 
-bool InstallKeyboardHook(HWND target, UINT hotkey_virtual_key) {
+bool InstallKeyboardHook(HWND target,
+                         UINT dictate_virtual_key,
+                         UINT reply_virtual_key) {
   hook_target = target;
-  hotkey = hotkey_virtual_key;
+  hotkeys = {dictate_virtual_key, reply_virtual_key};
   hook = SetHook();
   return hook != nullptr;
 }
@@ -154,7 +163,7 @@ bool HookWatchdog::HookMissed(uint64_t hook_event_count) {
   return true;
 }
 
-void ForgetHotkeyHeld() { hotkey_held = false; }
+void ForgetHotkeyHeld() { hotkeys_held = {}; }
 
 void WatchAllKeys(bool watch) { watching_all_keys = watch; }
 
