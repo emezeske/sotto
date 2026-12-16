@@ -1,0 +1,74 @@
+CompileFlags:
+  CompilationDatabase: build
+Diagnostics:
+  UnusedIncludes: Strict
+  MissingIncludes: None
+  Includes:
+    IgnoreHeader: '/third_party/.*\.h'
+  Suppress:
+    - missing-braces
+    # Full of false positives on code that is fine.
+    - missing-field-initializers
+    - missing-designated-field-initializers
+    - missing-includes
+    - sign-compare
+    # False positives on constexpr variables in headers.
+    - unused-const-variable
+  ClangTidy:
+    Add:
+      - bugprone-*
+      - clang-analyzer-*
+      - clang-diagnostic-*
+      - cppcoreguidelines-*
+      - google-*
+      - misc-*
+      - modernize-*
+      - performance-*
+      - portability-*
+      - readability-*
+    Remove:
+      # Too noisy for the value: short names are fine in short scopes, and a
+      # Win32 call site is full of necessary casts and magic numbers.
+      - bugprone-easily-swappable-parameters
+      - cppcoreguidelines-avoid-const-or-ref-data-members
+      - cppcoreguidelines-avoid-do-while
+      - cppcoreguidelines-avoid-magic-numbers
+      - cppcoreguidelines-avoid-non-const-global-variables
+      - cppcoreguidelines-macro-usage
+      - cppcoreguidelines-non-private-member-variables-in-classes
+      # It wants .at(), which throws; an index is checked where it can be out
+      # of range.
+      - cppcoreguidelines-pro-bounds-avoid-unchecked-container-access
+      - cppcoreguidelines-pro-bounds-constant-array-index
+      - cppcoreguidelines-pro-bounds-pointer-arithmetic
+      - cppcoreguidelines-pro-type-const-cast
+      - cppcoreguidelines-pro-type-reinterpret-cast
+      - cppcoreguidelines-pro-type-union-access
+      # Win32 APIs take C varargs (the log's printf-style format).
+      - cppcoreguidelines-pro-type-vararg
+      - cppcoreguidelines-pro-bounds-array-to-pointer-decay
+      - google-build-using-namespace
+      - google-readability-todo
+      - google-readability-function-size
+      - misc-non-private-member-variables-in-classes
+      - modernize-pass-by-value
+      - modernize-use-trailing-return-type
+      - modernize-use-designated-initializers
+      # Mixed-sign comparisons are allowed: sign-compare is suppressed above.
+      - modernize-use-integer-sign-comparison
+      # Where an enum's type is given, there is a reason for it.
+      - performance-enum-size
+      - readability-function-cognitive-complexity
+      - readability-function-size
+      - readability-identifier-length
+      - readability-magic-numbers
+      - readability-convert-member-functions-to-static
+      - readability-math-missing-parentheses
+      - readability-named-parameter
+      - readability-qualified-auto
+      # Initializers that look redundant let aggregate initializers omit the
+      # field.
+      - readability-redundant-member-init
+      - readability-static-accessed-through-instance
+      # A trailing comma makes clang-format put one element per line.
+      - readability-trailing-comma

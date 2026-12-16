@@ -1,0 +1,53 @@
+#pragma once
+
+#include <windows.h>
+
+#include <filesystem>
+#include <string>
+
+namespace sotto {
+
+constexpr auto kSampleRate = 16000;
+
+struct Config {
+  std::filesystem::path models_directory;
+  // The vocabulary and its mishearings; reread when it changes.
+  std::filesystem::path dictionary_file;
+  // %LOCALAPPDATA%\Sotto: the log and the dictation history.
+  std::filesystem::path data_directory;
+
+  // Hold to dictate. Any other key pressed while it is held cancels, so
+  // chords with it still work.
+  UINT hotkey_virtual_key = VK_RCONTROL;
+  int minimum_hold_milliseconds = 250;
+
+  // An open microphone keeps the audio from just before the key press (the
+  // pre-roll) and skips the 50 to 150 ms it takes to open the device, but
+  // Windows shows the microphone as in use the whole time.
+  bool keep_microphone_open = true;
+  int preroll_milliseconds = 300;
+
+  std::string asr_provider = "cpu";
+  int asr_threads = 4;
+  // The preview decoder's own model copy, which decodes the phrase still
+  // being spoken; fewer threads leave room for the final decode at key-up.
+  int preview_threads = 2;
+  // Shorter stretches of speech since the last pause are not previewed.
+  int preview_minimum_milliseconds = 300;
+
+  float vad_threshold = 0.5F;
+  // Measured on Wispr Flow recordings: accuracy is flat from 0.4 s down to
+  // 0.25 s and worsens below, while shorter pauses close phrases sooner.
+  float vad_minimum_silence_seconds = 0.25F;
+  // Audio kept on each side of a VAD segment, so word onsets and tails are
+  // not clipped.
+  int segment_padding_milliseconds = 150;
+
+  bool append_trailing_space = true;
+};
+
+// The defaults, with the models directory overridable by SOTTO_MODELS_DIR.
+// Creates the data directory.
+[[nodiscard]] Config LoadConfig();
+
+}  // namespace sotto

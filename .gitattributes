@@ -1,0 +1,16 @@
+# LF in the repository and in every working tree. MSVC, clang-format and
+# cmd.exe all accept LF, and one answer everywhere keeps a tool that rewrites a
+# file from turning a small change into a whole-file diff.
+* text=auto eol=lf
+
+# Vendored upstream text stays byte-identical to what upstream shipped.
+third_party/** -text
+
+*.wav binary
+*.onnx binary
+*.png binary
+*.ico binary
+*.exe binary
+*.dll binary
+*.lib binary
+*.pdb binary

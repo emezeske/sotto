@@ -1,0 +1,8 @@
+# Type-checker config for the Python scripts, applied by
+# scripts/script-lint.py, which pins ty's version and names this file with
+# --config-file (without it ty ignores this file for scripts with a
+# `# /// script` header). Never run ty directly.
+
+[environment]
+python-version = "3.13"
+python-platform = "win32"

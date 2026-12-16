@@ -1,0 +1,3 @@
+#include "resources.h"
+
+SOTTO_TRAY_ICON_RESOURCE RCDATA "../assets/tray-icon.png"

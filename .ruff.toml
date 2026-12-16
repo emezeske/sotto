@@ -1,0 +1,11 @@
+# Applied by scripts/script-format.py and scripts/script-lint.py, which pin
+# ruff's version; never run ruff directly.
+#
+# Google's Python style guide with a 2-space indent, matching the C++.
+line-length = 80
+indent-width = 2
+target-version = "py313"
+
+[lint]
+# Ruff's default rules plus import sorting.
+extend-select = ["I"]

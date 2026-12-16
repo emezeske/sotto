@@ -1,0 +1,8 @@
+root = true
+
+# LF everywhere, matching .gitattributes, so editors and formatters cannot
+# reintroduce CRLF behind git's back.
+[*]
+end_of_line = lf
+insert_final_newline = true
+charset = utf-8

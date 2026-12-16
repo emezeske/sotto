@@ -1,0 +1,294 @@
+#include "live_overlay.h"
+
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+
+#include "log.h"
+#include "text_encoding.h"
+
+namespace sotto {
+
+namespace {
+
+constexpr auto kClassName = L"SottoLiveOverlay";
+constexpr auto kOpacity = BYTE{235};
+
+constexpr auto kPulseTimerId = UINT_PTR{1};
+constexpr auto kPulseIntervalMilliseconds = UINT{50};
+constexpr auto kPulsePeriodSeconds = 1.8F;
+constexpr auto kPulseDimmest = 100.0F;
+constexpr auto kPulseBrightest = 175.0F;
+
+// How long the overlay waits to learn where the user is typing before it
+// appears at the bottom of the screen instead.
+constexpr auto kPlacementTimerId = UINT_PTR{2};
+constexpr auto kPlacementTimeoutMilliseconds = UINT{200};
+
+constexpr auto kBottomMaximumWidthDips = 900.0F;
+constexpr auto kBottomWidthFraction = 0.6F;
+constexpr auto kAnchoredMaximumWidthDips = 560.0F;
+constexpr auto kAnchoredWidthFraction = 0.45F;
+// Between the overlay and the line being typed on.
+constexpr auto kAnchorGapDips = 6.0F;
+constexpr auto kPaddingDips = 12.0F;
+constexpr auto kFontSizeDips = 15.0F;
+// Past this many lines the overlay scrolls to keep the newest text in view.
+constexpr auto kMaximumLines = 4;
+
+constexpr COLORREF kProvisionalText = RGB(140, 140, 140);
+
+}  // namespace
+
+LiveOverlay::LiveOverlay(HINSTANCE instance, HWND owner) {
+  auto existing = WNDCLASSEXW{};
+  existing.cbSize = sizeof(existing);
+  if (GetClassInfoExW(instance, kClassName, &existing) == 0) {
+    auto window_class = WNDCLASSEXW{};
+    window_class.cbSize = sizeof(window_class);
+    window_class.lpfnWndProc = WindowProcedure;
+    window_class.hInstance = instance;
+    window_class.lpszClassName = kClassName;
+    RegisterClassExW(&window_class);
+  }
+  // Click-through (transparent and layered) and never activated, so it
+  // cannot take focus from the window being dictated into.
+  window_ =
+      CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE |
+                          WS_EX_LAYERED | WS_EX_TRANSPARENT,
+                      kClassName, L"Sotto", WS_POPUP, 0, 0, 0, 0, owner,
+                      nullptr, instance, this);
+  if (window_ == nullptr) {
+    Log("Overlay: creating the window failed (error {})", GetLastError());
+    return;
+  }
+  SetLayeredWindowAttributes(window_, 0, kOpacity, LWA_ALPHA);
+  RoundCorners(window_);
+}
+
+LiveOverlay::~LiveOverlay() {
+  if (window_ != nullptr) {
+    DestroyWindow(window_);
+  }
+  if (font_ != nullptr) {
+    DeleteObject(font_);
+  }
+}
+
+void LiveOverlay::ShowListening() {
+  if (window_ == nullptr) {
+    return;
+  }
+  active_ = true;
+  placed_ = false;
+  anchor_.reset();
+  final_text_.clear();
+  provisional_text_.clear();
+  shown_at_ = std::chrono::steady_clock::now();
+  SetTimer(window_, kPlacementTimerId, kPlacementTimeoutMilliseconds, nullptr);
+  SetTimer(window_, kPulseTimerId, kPulseIntervalMilliseconds, nullptr);
+}
+
+void LiveOverlay::PlaceNear(const std::optional<RECT>& anchor) {
+  if (window_ == nullptr || !active_) {
+    return;
+  }
+  KillTimer(window_, kPlacementTimerId);
+  anchor_ = anchor;
+  placed_ = true;
+  Layout();
+  InvalidateRect(window_, nullptr, FALSE);
+}
+
+void LiveOverlay::SetText(const std::string& final_text,
+                          const std::string& provisional_text) {
+  if (window_ == nullptr || !active_) {
+    return;
+  }
+  final_text_ = Widen(final_text);
+  provisional_text_ = Widen(provisional_text);
+  if (placed_) {
+    Layout();
+    InvalidateRect(window_, nullptr, FALSE);
+  }
+}
+
+void LiveOverlay::Hide() {
+  if (window_ == nullptr) {
+    return;
+  }
+  active_ = false;
+  KillTimer(window_, kPulseTimerId);
+  KillTimer(window_, kPlacementTimerId);
+  ShowWindow(window_, SW_HIDE);
+}
+
+void LiveOverlay::UseMetricsFor(const PopupMetrics& metrics) {
+  const auto scale_changed =
+      font_ == nullptr || metrics.scale != metrics_.scale;
+  metrics_ = metrics;
+  if (!scale_changed) {
+    return;
+  }
+  if (font_ != nullptr) {
+    DeleteObject(font_);
+  }
+  font_ = CreatePopupFont(metrics_, kFontSizeDips, FW_NORMAL);
+}
+
+void LiveOverlay::Layout() {
+  UseMetricsFor(anchor_.has_value() ? MonitorMetricsFor(*anchor_)
+                                    : ForegroundMonitorMetrics());
+  const auto& work = metrics_.work_area;
+  const auto work_width = static_cast<float>(work.right - work.left);
+  const auto width =
+      anchor_.has_value()
+          ? std::min(static_cast<int>(work_width * kAnchoredWidthFraction),
+                     metrics_.Pixels(kAnchoredMaximumWidthDips))
+          : std::min(static_cast<int>(work_width * kBottomWidthFraction),
+                     metrics_.Pixels(kBottomMaximumWidthDips));
+  const auto padding = metrics_.Pixels(kPaddingDips);
+
+  const auto dc = GetDC(window_);
+  const auto previous_font = SelectObject(dc, font_);
+  auto text_metrics = TEXTMETRICW{};
+  GetTextMetricsW(dc, &text_metrics);
+  const auto line_height = static_cast<int>(text_metrics.tmHeight);
+  const auto shown = final_text_.empty() || provisional_text_.empty()
+                         ? final_text_ + provisional_text_
+                         : final_text_ + L' ' + provisional_text_;
+  text_height_ = shown.empty()
+                     ? line_height
+                     : MeasureWrappedText(dc, shown, width - (2 * padding));
+  SelectObject(dc, previous_font);
+  ReleaseDC(window_, dc);
+
+  const auto visible_height =
+      std::min(text_height_, line_height * kMaximumLines);
+  const auto height = (2 * padding) + visible_height;
+
+  auto bounds = PlaceAtBottom(metrics_, width, height);
+  if (anchor_.has_value()) {
+    // Above the line being typed on, so it reads like the line's own draft,
+    // growing upward; below it where there is no room above.
+    const auto gap = metrics_.Pixels(kAnchorGapDips);
+    const auto left = std::clamp(static_cast<int>(anchor_->left) - padding,
+                                 static_cast<int>(work.left),
+                                 static_cast<int>(work.right) - width);
+    auto top = static_cast<int>(anchor_->top) - gap - height;
+    if (top < work.top) {
+      top = static_cast<int>(anchor_->bottom) + gap;
+    }
+    bounds = RECT{left, top, left + width, top + height};
+  }
+  SetWindowPos(window_, HWND_TOPMOST, bounds.left, bounds.top, width, height,
+               SWP_NOACTIVATE | SWP_SHOWWINDOW);
+}
+
+void LiveOverlay::Paint() {
+  auto paint = PAINTSTRUCT{};
+  const auto screen = BeginPaint(window_, &paint);
+  auto client = RECT{};
+  GetClientRect(window_, &client);
+  const auto width = client.right;
+  const auto height = client.bottom;
+
+  // Drawn off screen and copied in one go, so the pulse does not flicker.
+  const auto dc = CreateCompatibleDC(screen);
+  const auto bitmap = CreateCompatibleBitmap(screen, width, height);
+  const auto previous_bitmap = SelectObject(dc, bitmap);
+  const auto background = CreateSolidBrush(kPopupBackground);
+  FillRect(dc, &client, background);
+  DeleteObject(background);
+
+  const auto padding = metrics_.Pixels(kPaddingDips);
+  auto text_area = RECT{padding, padding, width - padding, height - padding};
+  const auto previous_font = SelectObject(dc, font_);
+  SetBkMode(dc, TRANSPARENT);
+  IntersectClipRect(dc, text_area.left, text_area.top, text_area.right,
+                    text_area.bottom);
+  if (final_text_.empty() && provisional_text_.empty()) {
+    const auto seconds = std::chrono::duration<float>(
+                             std::chrono::steady_clock::now() - shown_at_)
+                             .count();
+    const auto phase = (std::sin(2.0F * std::numbers::pi_v<float> * seconds /
+                                 kPulsePeriodSeconds) +
+                        1.0F) /
+                       2.0F;
+    const auto level = static_cast<BYTE>(std::lround(
+        kPulseDimmest + ((kPulseBrightest - kPulseDimmest) * phase)));
+    SetTextColor(dc, RGB(level, level, level));
+    DrawTextW(dc, L"Listening", -1, &text_area, DT_SINGLELINE | DT_NOPREFIX);
+  } else {
+    // When the text outgrows the overlay, its top scrolls out of view so
+    // the newest words stay visible.
+    const auto overflow = text_height_ - (text_area.bottom - text_area.top);
+    auto text_bounds = text_area;
+    if (overflow > 0) {
+      text_bounds.top -= overflow;
+    }
+    const auto shown = final_text_.empty() || provisional_text_.empty()
+                           ? final_text_ + provisional_text_
+                           : final_text_ + L' ' + provisional_text_;
+    SetTextColor(dc, kProvisionalText);
+    DrawTextW(dc, shown.c_str(), static_cast<int>(shown.size()), &text_bounds,
+              DT_WORDBREAK | DT_NOPREFIX);
+    // The final text is a prefix of what was just drawn, and word wrapping
+    // is greedy, so it lands on exactly the same glyphs.
+    if (!final_text_.empty()) {
+      SetTextColor(dc, kPopupText);
+      DrawTextW(dc, final_text_.c_str(), static_cast<int>(final_text_.size()),
+                &text_bounds, DT_WORDBREAK | DT_NOPREFIX);
+    }
+  }
+  SelectClipRgn(dc, nullptr);
+  SelectObject(dc, previous_font);
+
+  BitBlt(screen, 0, 0, width, height, dc, 0, 0, SRCCOPY);
+  SelectObject(dc, previous_bitmap);
+  DeleteObject(bitmap);
+  DeleteDC(dc);
+  EndPaint(window_, &paint);
+}
+
+void LiveOverlay::OnTimer(UINT_PTR timer) {
+  if (timer == kPlacementTimerId) {
+    PlaceNear(std::nullopt);
+    return;
+  }
+  if (timer == kPulseTimerId && placed_ && final_text_.empty() &&
+      provisional_text_.empty()) {
+    InvalidateRect(window_, nullptr, FALSE);
+  }
+}
+
+LRESULT CALLBACK LiveOverlay::WindowProcedure(HWND window,
+                                              UINT message,
+                                              WPARAM w_param,
+                                              LPARAM l_param) {
+  auto* overlay =
+      static_cast<LiveOverlay*>(WindowOwner(window, message, l_param));
+  if (overlay == nullptr) {
+    return DefWindowProcW(window, message, w_param, l_param);
+  }
+  switch (message) {
+    case WM_PAINT:
+      overlay->Paint();
+      return 0;
+    case WM_ERASEBKGND:
+      return 1;
+    case WM_TIMER:
+      overlay->OnTimer(w_param);
+      return 0;
+    case WM_NCHITTEST:
+      return HTTRANSPARENT;
+    case WM_CLOSE:
+      return 0;
+    case WM_MOUSEACTIVATE:
+      return MA_NOACTIVATE;
+    default:
+      return DefWindowProcW(window, message, w_param, l_param);
+  }
+}
+
+}  // namespace sotto
