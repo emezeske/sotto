@@ -119,11 +119,14 @@ One process, six threads:
 - **Audio thread**: WASAPI capture at 16 kHz mono. The microphone stays open
   so the 300 ms before the key press is kept, and no time goes on opening the
   device. When the default microphone changes, capture moves to it at once.
-- **Transcriber thread**: Silero VAD cuts the audio at each pause, or at
-  the next brief dip once a phrase passes 6 s, and each segment is decoded
-  as soon as it closes. When the key is released only the
-  last segment is left, which takes about 120 ms on the CPU (median, against
-  Wispr Flow's 520 ms end to end on the same clips).
+- **Transcriber thread**: Silero VAD cuts the audio at each pause, or at the
+  next brief dip once a phrase passes 6 s, and each segment is decoded as
+  soon as it closes. When the key is released only the last segment is left,
+  which takes about 120 ms on the CPU (median, against Wispr Flow's 520 ms
+  end to end on the same clips). A short last phrase that decodes to a lone
+  filler ("Okay.", "Mm.") after real speech is dropped: it is a breath or a
+  key, picked up while a hands-free dictation waits for the pause or Enter,
+  and the log says so.
 
 Text goes in through the clipboard and Ctrl+V. The previous clipboard is put
 back 300 ms later, unless something else was copied meanwhile, and

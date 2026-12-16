@@ -126,5 +126,19 @@ TEST_F(UtteranceRecognizerTest, PrerollIsPartOfTheUtterance) {
   EXPECT_EQ(with_preroll.text, whole.text);
 }
 
+TEST(IsLikelyNoiseTest, ShortLoneFillersAreNoise) {
+  EXPECT_TRUE(IsLikelyNoise("Okay.", 0.4));
+  EXPECT_TRUE(IsLikelyNoise("Mm.", 0.3));
+  EXPECT_TRUE(IsLikelyNoise("Uh", 0.25));
+  EXPECT_TRUE(IsLikelyNoise("Mm-hmm.", 0.5));
+}
+
+TEST(IsLikelyNoiseTest, WordsAndLongerSoundsAreSpeech) {
+  EXPECT_FALSE(IsLikelyNoise("Okay.", 0.9));
+  EXPECT_FALSE(IsLikelyNoise("Okay, sounds good.", 0.5));
+  EXPECT_FALSE(IsLikelyNoise("Yes.", 0.3));
+  EXPECT_FALSE(IsLikelyNoise("Thank you.", 0.5));
+}
+
 }  // namespace
 }  // namespace sotto

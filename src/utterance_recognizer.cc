@@ -1,9 +1,12 @@
 #include "utterance_recognizer.h"
 
 #include <algorithm>
+#include <array>
+#include <cctype>
 #include <chrono>
 #include <cstdint>
 
+#include "log.h"
 #include "sherpa-onnx/c-api/c-api.h"
 
 namespace sotto {
@@ -23,7 +26,7 @@ void UtteranceRecognizer::Begin(std::vector<float> preroll) {
   audio_ = std::move(preroll);
   vad_fed_samples_ = 0;
   decoded_until_ = 0;
-  segment_texts_.clear();
+  segments_.clear();
   segment_count_ = 0;
   FeedVad();
 }
@@ -31,6 +34,26 @@ void UtteranceRecognizer::Begin(std::vector<float> preroll) {
 void UtteranceRecognizer::Append(const float* samples, size_t count) {
   audio_.insert(audio_.end(), samples, samples + count);
   FeedVad();
+}
+
+bool IsLikelyNoise(std::string_view text, double seconds) {
+  // Longer than a breath or a keystroke. A spoken filler can be as short,
+  // which is why only a last phrase after real speech is ever judged.
+  constexpr auto kLongestNoiseSeconds = 0.8;
+  constexpr auto kFillers = std::array<std::string_view, 12>{
+      "okay", "yeah",   "mm", "mm-hmm", "hmm", "uh",
+      "um",   "uh-huh", "oh", "ah",     "huh", "you"};
+  if (seconds >= kLongestNoiseSeconds) {
+    return false;
+  }
+  auto word = std::string{};
+  for (const auto c : text) {
+    if (c == '.' || c == ',' || c == '?' || c == '!' || c == ' ') {
+      continue;
+    }
+    word += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  }
+  return std::ranges::find(kFillers, word) != kFillers.end();
 }
 
 UtteranceResult UtteranceRecognizer::Finish() {
@@ -49,6 +72,14 @@ UtteranceResult UtteranceRecognizer::Finish() {
   // Audio the VAD found no speech in is not decoded at all: Parakeet makes
   // words of room noise ("Okay.", "Mm-hmm."), and on Wispr Flow recordings
   // with no segment that was 19 invented texts to 5 real single words.
+  // Noise the VAD did let through ends a dictation the same way.
+  if (segments_.size() > 1 &&
+      IsLikelyNoise(segments_.back().text, segments_.back().seconds)) {
+    Log("Dropped a trailing \"{}\" ({:.2f} s of sound): most likely a "
+        "breath or a key, not speech",
+        segments_.back().text, segments_.back().seconds);
+    segments_.pop_back();
+  }
 
   auto result = UtteranceResult{};
   result.raw_text = TextSoFar();
@@ -74,11 +105,11 @@ bool UtteranceRecognizer::InSpeech() const {
 
 std::string UtteranceRecognizer::TextSoFar() const {
   auto text = std::string{};
-  for (const auto& segment_text : segment_texts_) {
+  for (const auto& segment : segments_) {
     if (!text.empty()) {
       text += ' ';
     }
-    text += segment_text;
+    text += segment.text;
   }
   return text;
 }
@@ -108,6 +139,7 @@ void UtteranceRecognizer::DecodeReadySegments() {
                             static_cast<int64_t>(decoded_until_), audio_size);
     const auto end = std::clamp<int64_t>(segment->start + segment->n + padding,
                                          0, audio_size);
+    const auto seconds = static_cast<double>(segment->n) / kSampleRate;
     SherpaOnnxDestroySpeechSegment(segment);
     SherpaOnnxVoiceActivityDetectorPop(vad);
     ++segment_count_;
@@ -118,7 +150,7 @@ void UtteranceRecognizer::DecodeReadySegments() {
     auto text =
         models_.Decode(audio_.data() + begin, static_cast<size_t>(end - begin));
     if (!text.empty()) {
-      segment_texts_.push_back(std::move(text));
+      segments_.push_back({.text = std::move(text), .seconds = seconds});
     }
   }
 }

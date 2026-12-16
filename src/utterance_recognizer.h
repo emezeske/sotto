@@ -1,12 +1,19 @@
 #pragma once
 
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "config.h"
 #include "speech_models.h"
 
 namespace sotto {
+
+// Whether a phrase is most likely not speech: Parakeet turns a breath, a
+// mouth noise or a keystroke that the VAD let through into a lone filler
+// ("Okay.", "Mm.", "Uh"). Only a short last phrase after real ones is judged,
+// as a hands-free dictation listens on while the speaker reaches for Enter.
+[[nodiscard]] bool IsLikelyNoise(std::string_view text, double seconds);
 
 struct UtteranceResult {
   // With the dictionary's replacements applied, which the caller does.
@@ -67,7 +74,12 @@ class UtteranceRecognizer {
   // padding overlaps; a segment starts here instead, so the overlap is not
   // decoded twice.
   size_t decoded_until_ = 0;
-  std::vector<std::string> segment_texts_;
+  struct DecodedSegment {
+    std::string text;
+    // The speech the VAD found, without padding.
+    double seconds = 0;
+  };
+  std::vector<DecodedSegment> segments_;
   int segment_count_ = 0;
 };
 
