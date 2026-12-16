@@ -1,8 +1,12 @@
 #include "live_overlay.h"
 
+#include <dwmapi.h>
+
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <numbers>
+#include <utility>
 
 #include "log.h"
 #include "text_encoding.h"
@@ -38,7 +42,70 @@ constexpr auto kTopMarginDips = 24.0F;
 
 constexpr COLORREF kProvisionalText = RGB(140, 140, 140);
 
+// Shows text that waited out OverlayText::kMinimumRewriteInterval.
+constexpr auto kRewriteTimerId = UINT_PTR{3};
+
+std::wstring Join(const std::wstring& final_text,
+                  const std::wstring& provisional_text) {
+  if (final_text.empty() || provisional_text.empty()) {
+    return final_text + provisional_text;
+  }
+  return final_text + L' ' + provisional_text;
+}
+
 }  // namespace
+
+void OverlayText::Clear() {
+  final_.clear();
+  provisional_.clear();
+  waiting_.reset();
+  last_rewrite_ = {};
+}
+
+bool OverlayText::Offer(std::wstring final_text,
+                        std::wstring provisional_text,
+                        Clock::time_point now) {
+  const auto adds_only =
+      Join(final_text, provisional_text).starts_with(Joined());
+  if (adds_only || now - last_rewrite_ >= kMinimumRewriteInterval) {
+    Show(std::move(final_text), std::move(provisional_text), !adds_only, now);
+    return true;
+  }
+  waiting_.emplace(std::move(final_text), std::move(provisional_text));
+  return false;
+}
+
+bool OverlayText::ShowWaiting(Clock::time_point now) {
+  if (!waiting_.has_value()) {
+    return false;
+  }
+  auto [final_text, provisional_text] = std::move(*waiting_);
+  Show(std::move(final_text), std::move(provisional_text), true, now);
+  return true;
+}
+
+std::optional<OverlayText::Clock::time_point> OverlayText::WaitingUntil()
+    const {
+  if (!waiting_.has_value()) {
+    return std::nullopt;
+  }
+  return last_rewrite_ + kMinimumRewriteInterval;
+}
+
+std::wstring OverlayText::Joined() const { return Join(final_, provisional_); }
+
+void OverlayText::Show(std::wstring final_text,
+                       std::wstring provisional_text,
+                       bool rewrites,
+                       Clock::time_point now) {
+  // Newer than anything waiting, which a later rewrite must not bring back.
+  waiting_.reset();
+  if (rewrites) {
+    last_rewrite_ = now;
+  }
+  final_ = std::move(final_text);
+  provisional_ = std::move(provisional_text);
+}
 
 LiveOverlay::LiveOverlay(HINSTANCE instance, HWND owner) {
   auto existing = WNDCLASSEXW{};
@@ -84,8 +151,8 @@ void LiveOverlay::ShowListening() {
   active_ = true;
   placed_ = false;
   anchor_.reset();
-  final_text_.clear();
-  provisional_text_.clear();
+  text_.Clear();
+  KillTimer(window_, kRewriteTimerId);
   shown_at_ = std::chrono::steady_clock::now();
   SetTimer(window_, kPlacementTimerId, kPlacementTimeoutMilliseconds, nullptr);
   SetTimer(window_, kPulseTimerId, kPulseIntervalMilliseconds, nullptr);
@@ -107,8 +174,21 @@ void LiveOverlay::SetText(const std::string& final_text,
   if (window_ == nullptr || !active_) {
     return;
   }
-  final_text_ = Widen(final_text);
-  provisional_text_ = Widen(provisional_text);
+  const auto now = OverlayText::Clock::now();
+  if (text_.Offer(Widen(final_text), Widen(provisional_text), now)) {
+    KillTimer(window_, kRewriteTimerId);
+    ShowText();
+    return;
+  }
+  const auto remaining =
+      std::chrono::ceil<std::chrono::milliseconds>(*text_.WaitingUntil() - now);
+  if (SetTimer(window_, kRewriteTimerId, static_cast<UINT>(remaining.count()),
+               nullptr) == 0) {
+    Log("Overlay: setting the rewrite timer failed (error {})", GetLastError());
+  }
+}
+
+void LiveOverlay::ShowText() {
   if (placed_) {
     Layout();
     InvalidateRect(window_, nullptr, FALSE);
@@ -122,6 +202,7 @@ void LiveOverlay::Hide() {
   active_ = false;
   KillTimer(window_, kPulseTimerId);
   KillTimer(window_, kPlacementTimerId);
+  KillTimer(window_, kRewriteTimerId);
   ShowWindow(window_, SW_HIDE);
 }
 
@@ -156,9 +237,7 @@ void LiveOverlay::Layout() {
   auto text_metrics = TEXTMETRICW{};
   GetTextMetricsW(dc, &text_metrics);
   const auto line_height = static_cast<int>(text_metrics.tmHeight);
-  const auto shown = final_text_.empty() || provisional_text_.empty()
-                         ? final_text_ + provisional_text_
-                         : final_text_ + L' ' + provisional_text_;
+  const auto shown = text_.Joined();
   text_height_ = shown.empty()
                      ? line_height
                      : MeasureWrappedText(dc, shown, width - (2 * padding));
@@ -201,8 +280,29 @@ void LiveOverlay::Layout() {
     bounds = PlaceAtBottom(metrics_, width, height);
   }
   const auto height = static_cast<int>(bounds.bottom - bounds.top);
+  // A window being shown again would first display what it drew last (the
+  // previous dictation) until it repaints, so it is shown transparent,
+  // painted at once, and only then made opaque. Without DwmFlush, a window
+  // that comes back at another size still shows its old content for a frame
+  // (tmp/overlay_reappear_probe.py): DWM must compose the new content at
+  // alpha 0 before the alpha goes up. It waits one frame, about 8 ms.
+  const auto appearing = IsWindowVisible(window_) == FALSE;
+  if (appearing && SetLayeredWindowAttributes(window_, 0, 0, LWA_ALPHA) == 0) {
+    Log("Overlay: making the window transparent failed (error {})",
+        GetLastError());
+  }
   SetWindowPos(window_, HWND_TOPMOST, bounds.left, bounds.top, width, height,
                SWP_NOACTIVATE | SWP_SHOWWINDOW);
+  if (!appearing) {
+    return;
+  }
+  RedrawWindow(window_, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
+  if (const auto result = DwmFlush(); FAILED(result)) {
+    Log("Overlay: DwmFlush failed (0x{:08X})", static_cast<uint32_t>(result));
+  }
+  if (SetLayeredWindowAttributes(window_, 0, 255, LWA_ALPHA) == 0) {
+    Log("Overlay: making the window opaque failed (error {})", GetLastError());
+  }
 }
 
 void LiveOverlay::Paint() {
@@ -227,7 +327,7 @@ void LiveOverlay::Paint() {
   SetBkMode(dc, TRANSPARENT);
   IntersectClipRect(dc, text_area.left, text_area.top, text_area.right,
                     text_area.bottom);
-  if (final_text_.empty() && provisional_text_.empty()) {
+  if (text_.Empty()) {
     const auto seconds = std::chrono::duration<float>(
                              std::chrono::steady_clock::now() - shown_at_)
                              .count();
@@ -247,17 +347,16 @@ void LiveOverlay::Paint() {
     if (overflow > 0) {
       text_bounds.top -= overflow;
     }
-    const auto shown = final_text_.empty() || provisional_text_.empty()
-                           ? final_text_ + provisional_text_
-                           : final_text_ + L' ' + provisional_text_;
+    const auto shown = text_.Joined();
     SetTextColor(dc, kProvisionalText);
     DrawTextW(dc, shown.c_str(), static_cast<int>(shown.size()), &text_bounds,
               DT_WORDBREAK | DT_NOPREFIX);
     // The final text is a prefix of what was just drawn, and word wrapping
     // is greedy, so it lands on exactly the same glyphs.
-    if (!final_text_.empty()) {
+    const auto& final_text = text_.Final();
+    if (!final_text.empty()) {
       SetTextColor(dc, kPopupText);
-      DrawTextW(dc, final_text_.c_str(), static_cast<int>(final_text_.size()),
+      DrawTextW(dc, final_text.c_str(), static_cast<int>(final_text.size()),
                 &text_bounds, DT_WORDBREAK | DT_NOPREFIX);
     }
   }
@@ -276,8 +375,14 @@ void LiveOverlay::OnTimer(UINT_PTR timer) {
     PlaceNear(std::nullopt);
     return;
   }
-  const auto pulsing = timer == kPulseTimerId && final_text_.empty() &&
-                       provisional_text_.empty();
+  if (timer == kRewriteTimerId) {
+    KillTimer(window_, kRewriteTimerId);
+    if (active_ && text_.ShowWaiting(OverlayText::Clock::now())) {
+      ShowText();
+    }
+    return;
+  }
+  const auto pulsing = timer == kPulseTimerId && text_.Empty();
   if (placed_ && pulsing) {
     InvalidateRect(window_, nullptr, FALSE);
   }

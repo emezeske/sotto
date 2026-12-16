@@ -39,10 +39,14 @@ struct Config {
   int preroll_milliseconds = 300;
 
   std::string asr_provider = "cpu";
-  int asr_threads = 4;
+  // Dictating is the most important thing the machine is doing, so it gets
+  // half of the 16 cores. Decoding Wispr Flow recordings of 12 s or more
+  // whole, in two separate runs, 8 threads finished in a median of 250 to
+  // 350 ms against 320 to 490 ms with 4; 12 was no better and 16 was worse.
+  int asr_threads = 8;
   // The preview decoder's own model copy, which decodes the phrase still
   // being spoken; fewer threads leave room for the final decode at key-up.
-  int preview_threads = 2;
+  int preview_threads = 4;
   // Shorter stretches of speech since the last pause are not previewed.
   int preview_minimum_milliseconds = 300;
 

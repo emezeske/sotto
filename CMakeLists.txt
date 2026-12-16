@@ -111,6 +111,7 @@ add_executable(sotto_tests
   src/dictionary_test.cc
   src/edit_tracker_test.cc
   src/history_test.cc
+  src/live_overlay_test.cc
   src/ogg_opus_test.cc
   src/testing/temp_directory.cc
   src/testing/test_audio.cc
