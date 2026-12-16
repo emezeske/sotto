@@ -16,7 +16,8 @@ namespace {
 constexpr auto kUsage =
     "usage: sotto-transcribe [--vad-min-silence SECONDS] "
     "[--vad-max-speech SECONDS] [--no-dictionary] [--threads N] "
-    "[--greedy] [--hotwords-score SCORE] <file.wav>...\n";
+    "[--greedy] [--hotwords-score SCORE] [--model DIRECTORY] "
+    "<file.wav>...\n";
 
 // A positive number, or nothing if the text is not one.
 std::optional<float> PositiveNumber(const wchar_t* text) {
@@ -61,6 +62,10 @@ int wmain(int argument_count, wchar_t** arguments) {
         return 2;
       }
       config.asr_threads = static_cast<int>(threads);
+      continue;
+    }
+    if (argument == L"--model" && index + 1 < argument_count) {
+      config.asr_model_directory = arguments[++index];
       continue;
     }
     if (argument == L"--greedy") {

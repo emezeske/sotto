@@ -11,6 +11,11 @@ constexpr auto kSampleRate = 16000;
 
 struct Config {
   std::filesystem::path models_directory;
+  // A model to run instead of models_directory's Parakeet, for evaluating
+  // others with sotto-transcribe: any NeMo transducer exported by
+  // sherpa-onnx in int8 (encoder, decoder and joiner .int8.onnx, and
+  // tokens.txt), such as another Parakeet release or a fine-tune.
+  std::filesystem::path asr_model_directory;
   // The vocabulary and its mishearings; reread when it changes.
   std::filesystem::path dictionary_file;
   // %LOCALAPPDATA%\Sotto: the log and the dictation history.

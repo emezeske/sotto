@@ -160,7 +160,9 @@ Hotwords MakeHotwords(const std::vector<std::string>& terms,
 
 std::unique_ptr<SpeechModels> SpeechModels::Load(const Config& config) {
   const auto start = std::chrono::steady_clock::now();
-  const auto parakeet = config.models_directory / kParakeetDirectory;
+  const auto parakeet = config.asr_model_directory.empty()
+                            ? config.models_directory / kParakeetDirectory
+                            : config.asr_model_directory;
   const auto encoder = (parakeet / "encoder.int8.onnx").string();
   const auto decoder = (parakeet / "decoder.int8.onnx").string();
   const auto joiner = (parakeet / "joiner.int8.onnx").string();
