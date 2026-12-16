@@ -70,7 +70,12 @@ def main() -> None:
   parser.add_argument(
     "--no-dictionary",
     action="store_true",
-    help="leave out dictionary.txt's replacements",
+    help="leave out dictionary.txt's replacements and hotwords",
+  )
+  parser.add_argument(
+    "--greedy",
+    action="store_true",
+    help="decode with greedy search, unbiased, instead of the beam search",
   )
   arguments = parser.parse_args()
   transcriber_options = (
@@ -82,6 +87,8 @@ def main() -> None:
     transcriber_options += ["--vad-max-speech", str(arguments.vad_max_speech)]
   if arguments.no_dictionary:
     transcriber_options.append("--no-dictionary")
+  if arguments.greedy:
+    transcriber_options.append("--greedy")
 
   with open(WISPR_EXPORT / "history.jsonl", encoding="utf-8") as history:
     records = [json.loads(line) for line in history]

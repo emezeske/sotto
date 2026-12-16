@@ -8,9 +8,6 @@ history.
 
 - **Pause the preview at key-up**, if it turns out to compete with the final
   decode for cores.
-- **Hotword biasing** toward `dictionary.txt` terms, for mishearings that are
-  real words ("juice" for JUCE). Needs `modified_beam_search`; measure the
-  latency cost.
 - **Unverified:** a web page with no input focused may count as a text field
   (its document offers a text pattern); the Win32 caret of an app that is not
   DPI-aware may map to the wrong place on a scaled display; restoring the

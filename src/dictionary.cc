@@ -72,7 +72,7 @@ Dictionary Dictionary::Parse(std::string_view text) {
       Log("Dictionary: line {} has no term", line_number);
       continue;
     }
-    ++dictionary.term_count_;
+    dictionary.terms_.emplace_back(term);
     if (marker == std::string_view::npos) {
       continue;
     }
@@ -103,7 +103,7 @@ Dictionary Dictionary::Load(const std::filesystem::path& path) {
   const auto text = std::string(std::istreambuf_iterator<char>{stream},
                                 std::istreambuf_iterator<char>{});
   auto dictionary = Parse(text);
-  Log("Dictionary: {} terms, {} mishearings from {}", dictionary.term_count_,
+  Log("Dictionary: {} terms, {} mishearings from {}", dictionary.TermCount(),
       dictionary.replacements_.size(), path.string());
   return dictionary;
 }

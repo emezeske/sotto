@@ -25,12 +25,14 @@ class Dictionary {
   // case, with its term. Where mishearings overlap, the longest wins.
   [[nodiscard]] std::string Apply(std::string_view text) const;
 
-  [[nodiscard]] size_t TermCount() const { return term_count_; }
+  [[nodiscard]] size_t TermCount() const { return terms_.size(); }
+  // In file order.
+  [[nodiscard]] const std::vector<std::string>& Terms() const { return terms_; }
 
  private:
   // Mishearing and term, longest mishearing first.
   std::vector<std::pair<std::string, std::string>> replacements_;
-  size_t term_count_ = 0;
+  std::vector<std::string> terms_;
 };
 
 // A Dictionary that rereads its file when the file changes, so edits take

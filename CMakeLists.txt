@@ -114,6 +114,7 @@ add_executable(sotto_tests
   src/keyboard_hook_test.cc
   src/live_overlay_test.cc
   src/ogg_opus_test.cc
+  src/speech_models_test.cc
   src/testing/temp_directory.cc
   src/testing/test_audio.cc
   src/text_encoding_test.cc

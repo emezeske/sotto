@@ -44,6 +44,21 @@ struct Config {
   // whole, in two separate runs, 8 threads finished in a median of 250 to
   // 350 ms against 320 to 490 ms with 4; 12 was no better and 16 was worse.
   int asr_threads = 8;
+  // "modified_beam_search" keeps max_active_paths hypotheses and is biased
+  // toward dictionary_file's terms, each word piece of a term boosted by
+  // hotwords_score; "greedy_search" is unbiased. Measured on 600 Wispr Flow
+  // recordings, 300 of them with a dictionary term: terms came out right
+  // 91.6% of the time against 78.2% greedy, with the dictionary's
+  // replacements on in both, for about 25 ms more from key-up to text
+  // (median 118 against 92 ms; about 50 to 70 ms at the 90th percentile).
+  // Elsewhere the text is about as close to Wispr's as greedy's (3.24%
+  // against 3.46% of words differ on those 600; 3.0% against 2.7% on
+  // compare-with-wispr's 150), differing mostly in spellings like "up front"
+  // for "upfront". A score of 2 starts putting terms where they were not
+  // said; 3 and up wreck the text.
+  std::string decoding_method = "modified_beam_search";
+  int max_active_paths = 4;
+  float hotwords_score = 1.5F;
   // The preview decoder's own model copy, which decodes the phrase still
   // being spoken; fewer threads leave room for the final decode at key-up.
   int preview_threads = 4;

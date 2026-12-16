@@ -73,10 +73,14 @@ Everything personal lives in `%LOCALAPPDATA%\Sotto`, never in the repo:
 
 `dictionary.txt` in the repo is the vocabulary Sotto should get right, with
 the ways Parakeet has misheard each term. Those mishearings are replaced in
-everything Sotto shows and pastes (on 150 Wispr recordings that cuts word
-disagreement from 3.1% to 2.7%), and the file is reread when it changes, so
-an edit applies to the next dictation. The history keeps the recognizer's
-own text too, as `asrText`.
+everything Sotto shows and pastes (on 150 Wispr recordings, decoded greedily,
+that cuts word disagreement from 3.1% to 2.7%), and the file is reread when it changes, so
+an edit applies to the next dictation. Every term is also a hotword: the
+final decode is a beam search that leans toward the terms, which on 600
+Wispr recordings got terms right 91.6% of the time against 78.2% without,
+for about 25 ms more. Hotwords are read when Sotto starts, so a new term
+reaches them after a restart. The history keeps the recognizer's own text
+too, as `asrText`.
 
 ## How it works
 
@@ -101,7 +105,7 @@ One process, six threads:
 - **Transcriber thread**: Silero VAD cuts the audio at each pause, or at
   the next brief dip once a phrase passes 6 s, and each segment is decoded
   as soon as it closes. When the key is released only the
-  last segment is left, which takes about 90 ms on the CPU (median, against
+  last segment is left, which takes about 120 ms on the CPU (median, against
   Wispr Flow's 520 ms end to end on the same clips).
 
 Text goes in through the clipboard and Ctrl+V. The previous clipboard is put
@@ -125,14 +129,11 @@ disagreement with Wispr's raw ASR and the decode latency.
 
 ## Next steps
 
-1. Bias recognition toward the `dictionary.txt` terms, for the mishearings
-   that are real words ("juice" for JUCE): sherpa-onnx hotwords need
-   `modified_beam_search`; measure the latency cost.
-2. An LLM cleanup stage through llama.cpp: fillers, self-corrections, lists.
+1. An LLM cleanup stage through llama.cpp: fillers, self-corrections, lists.
    Cache the system prompt's KV state and use the transcript as the
    speculative draft.
-3. Context: per-app prompts from the foreground process, and the text near
+2. Context: per-app prompts from the foreground process, and the text near
    the cursor through UI Automation, with a timeout.
-4. Fine-tune a small cleanup model on the Wispr pairs (`asrText` to
+3. Fine-tune a small cleanup model on the Wispr pairs (`asrText` to
    `formattedText`, and to `editedTextUnbounded` where the text was edited
    after pasting).

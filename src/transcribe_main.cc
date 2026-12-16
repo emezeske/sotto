@@ -16,16 +16,16 @@ namespace {
 constexpr auto kUsage =
     "usage: sotto-transcribe [--vad-min-silence SECONDS] "
     "[--vad-max-speech SECONDS] [--no-dictionary] [--threads N] "
-    "<file.wav>...\n";
+    "[--greedy] [--hotwords-score SCORE] <file.wav>...\n";
 
-// A whole positive number of seconds, or nothing if the text is not one.
-std::optional<float> PositiveSeconds(const wchar_t* text) {
+// A positive number, or nothing if the text is not one.
+std::optional<float> PositiveNumber(const wchar_t* text) {
   wchar_t* end = nullptr;
-  const auto seconds = std::wcstof(text, &end);
-  if (end == text || *end != L'\0' || !(seconds > 0.0F)) {
+  const auto number = std::wcstof(text, &end);
+  if (end == text || *end != L'\0' || !(number > 0.0F)) {
     return std::nullopt;
   }
-  return seconds;
+  return number;
 }
 
 }  // namespace
@@ -41,7 +41,7 @@ int wmain(int argument_count, wchar_t** arguments) {
     const auto is_seconds_option =
         argument == L"--vad-min-silence" || argument == L"--vad-max-speech";
     if (is_seconds_option && index + 1 < argument_count) {
-      const auto seconds = PositiveSeconds(arguments[++index]);
+      const auto seconds = PositiveNumber(arguments[++index]);
       if (!seconds.has_value()) {
         fputs(kUsage, stderr);
         return 2;
@@ -61,6 +61,19 @@ int wmain(int argument_count, wchar_t** arguments) {
         return 2;
       }
       config.asr_threads = static_cast<int>(threads);
+      continue;
+    }
+    if (argument == L"--greedy") {
+      config.decoding_method = "greedy_search";
+      continue;
+    }
+    if (argument == L"--hotwords-score" && index + 1 < argument_count) {
+      const auto score = PositiveNumber(arguments[++index]);
+      if (!score.has_value()) {
+        fputs(kUsage, stderr);
+        return 2;
+      }
+      config.hotwords_score = *score;
       continue;
     }
     if (argument == L"--no-dictionary") {

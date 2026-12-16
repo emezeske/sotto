@@ -42,6 +42,9 @@ bool PreviewDecoder::WaitUntilLoaded(std::chrono::milliseconds timeout) {
 void PreviewDecoder::Run() {
   auto config = config_;
   config.asr_threads = config_.preview_threads;
+  // The preview is replaced by the final text, which is biased; speed
+  // matters more here.
+  config.decoding_method = "greedy_search";
   const auto models = SpeechModels::Load(config);
   {
     const auto lock = std::scoped_lock{mutex_};

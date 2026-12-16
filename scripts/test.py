@@ -13,6 +13,7 @@ has a five-minute timeout.
 Exit status: the build's if it failed, else ctest's.
 """
 
+import io
 import subprocess
 import sys
 import time
@@ -33,6 +34,10 @@ def main(argv: list[str]) -> int:
   if build.returncode != 0:
     return build.returncode
 
+  # A console or pipe in the ANSI code page cannot show every character a
+  # test prints; a strict stdout would end the run and cut the transcript.
+  if isinstance(sys.stdout, io.TextIOWrapper):
+    sys.stdout.reconfigure(errors="replace")
   log_directory = REPO_ROOT / "tmp/test-logs"
   log_directory.mkdir(parents=True, exist_ok=True)
   log_path = log_directory / time.strftime("test-%Y%m%d-%H%M%S.log")
