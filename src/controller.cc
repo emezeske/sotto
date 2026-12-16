@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <format>
 #include <utility>
 
 #include "foreground_app.h"
@@ -71,8 +72,13 @@ void Controller::OnHotkeyDown(Hotkey hotkey) {
   if (paused_) {
     return;
   }
-  if (state_ == State::kRecording && hands_free_) {
-    Finish();
+  if (state_ == State::kRecording && hands_free_ != HandsFree::kOff) {
+    if (IsDoubleTap(config_, hands_free_, hotkey == active_hotkey_,
+                    Clock::now() - pressed_at_)) {
+      ListenUntilTold();
+      return;
+    }
+    Finish("a tap");
     return;
   }
   // Closing once the dictation under way is pasted; nothing new starts.
@@ -136,8 +142,9 @@ void Controller::OnHotkeyUp(Hotkey hotkey) {
   if (state_ != State::kRecording || hotkey != active_hotkey_) {
     return;
   }
-  // The key-up of the tap that started a hands-free dictation.
-  if (hands_free_) {
+  // The key-up of the tap that started a hands-free dictation, or of the
+  // second tap of a double tap.
+  if (hands_free_ != HandsFree::kOff) {
     return;
   }
   if (MillisecondsBetween(pressed_at_, Clock::now()) <
@@ -145,19 +152,28 @@ void Controller::OnHotkeyUp(Hotkey hotkey) {
     StartHandsFree();
     return;
   }
-  Finish();
+  Finish("release");
 }
 
 void Controller::StartHandsFree() {
-  hands_free_ = true;
+  hands_free_ = HandsFree::kUntilPause;
   // Other keys now end the dictation, so the hook reports them all.
   WatchAllKeys(true);
   Log("Hands-free dictation");
 }
 
-void Controller::Finish() {
+void Controller::ListenUntilTold() {
+  hands_free_ = HandsFree::kUntilTold;
+  parts_.overlay.ListenUntilTold();
+  Log("Double tap: listening until a tap or a key");
+}
+
+void Controller::Finish(const char* reason) {
+  if (hands_free_ != HandsFree::kOff) {
+    Log("Hands-free dictation ended by {}", reason);
+  }
   released_at_ = Clock::now();
-  hands_free_ = false;
+  hands_free_ = HandsFree::kOff;
   WatchAllKeys(false);
   parts_.transcriber.End();
   // Runs alongside the last decode, so it costs no latency. Focus is checked
@@ -177,7 +193,7 @@ void Controller::OnOtherKey(UINT virtual_key) {
   if (state_ != State::kRecording) {
     return;
   }
-  if (!hands_free_) {
+  if (hands_free_ == HandsFree::kOff) {
     Cancel("another key was pressed with the hotkey");
     return;
   }
@@ -189,24 +205,28 @@ void Controller::OnOtherKey(UINT virtual_key) {
   // kept the user's own Enter from the app, so nothing is sent early.
   if (virtual_key == VK_RETURN) {
     press_enter_ = true;
-    Finish();
+    Finish("Enter");
     return;
   }
   // Back at the keyboard: what was said so far is pasted, after the key that
   // was typed.
-  Finish();
+  Finish("another key");
 }
 
 void Controller::OnSilence(uint64_t utterance_id, bool heard_speech) {
-  if (state_ != State::kRecording || !hands_free_ ||
-      utterance_id != utterance_id_) {
+  if (state_ != State::kRecording || utterance_id != utterance_id_) {
     return;
   }
-  if (!heard_speech) {
-    Cancel("no speech after the tap");
-    return;
+  switch (EndingAtSilence(hands_free_, heard_speech)) {
+    case Ending::kNone:
+      return;
+    case Ending::kFinish:
+      Finish("a pause");
+      return;
+    case Ending::kCancel:
+      Cancel("no speech after the tap");
+      return;
   }
-  Finish();
 }
 
 void Controller::SetPaused(bool paused) {
@@ -236,12 +256,21 @@ void Controller::CheckRecording() {
   if (state_ != State::kRecording) {
     return;
   }
-  if (hands_free_) {
-    if (Clock::now() - pressed_at_ >=
-        std::chrono::minutes{config_.hands_free_maximum_minutes}) {
-      Log("Hands-free dictation reached its {} minute limit",
-          config_.hands_free_maximum_minutes);
-      Finish();
+  if (hands_free_ != HandsFree::kOff) {
+    switch (EndingAtTime(config_, hands_free_, Clock::now() - pressed_at_)) {
+      case Ending::kNone:
+        return;
+      case Ending::kFinish:
+        Finish(std::format("its {} minute limit",
+                           config_.hands_free_maximum_minutes)
+                   .c_str());
+        return;
+      case Ending::kCancel:
+        Cancel(std::format("a double-tap dictation reached its {} minute "
+                           "limit",
+                           config_.until_told_maximum_minutes)
+                   .c_str());
+        return;
     }
     return;
   }
@@ -388,7 +417,7 @@ void Controller::Paste(const UtteranceResult& result) {
 }
 
 void Controller::Cancel(const char* reason) {
-  hands_free_ = false;
+  hands_free_ = HandsFree::kOff;
   press_enter_ = false;
   WatchAllKeys(false);
   parts_.transcriber.Cancel();

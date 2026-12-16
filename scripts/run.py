@@ -24,8 +24,9 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 LOG = Path(os.environ["LOCALAPPDATA"]) / "Sotto" / "sotto.log"
 DEFERRED_STOP = "Asked to stop during a dictation"
-# A hands-free dictation's ten-minute limit, and its transcription.
-DICTATION_TIMEOUT_SECONDS = 11 * 60.0
+# A double-tap dictation's 30-minute limit (until_told_maximum_minutes in
+# config.h), and its transcription.
+DICTATION_TIMEOUT_SECONDS = 31 * 60.0
 EXECUTABLE = REPO_ROOT / "build" / "sotto.exe"
 WINDOW_CLASS = "SottoWindow"
 WM_CLOSE = 0x0010
@@ -86,7 +87,7 @@ def stop() -> None:
       announced = True
   if sotto_running():
     print(
-      f"Sotto did not exit within {STOP_TIMEOUT_SECONDS:g} s of WM_CLOSE; "
+      f"Sotto did not exit within {deadline - started:g} s of WM_CLOSE; "
       "killing it. Shutdown hangs: see the end of sotto.log.",
       file=sys.stderr,
     )

@@ -150,6 +150,7 @@ void LiveOverlay::ShowListening(bool replying) {
   }
   active_ = true;
   replying_ = replying;
+  until_told_ = false;
   placed_ = false;
   anchor_.reset();
   text_.Clear();
@@ -157,6 +158,14 @@ void LiveOverlay::ShowListening(bool replying) {
   shown_at_ = std::chrono::steady_clock::now();
   SetTimer(window_, kPlacementTimerId, kPlacementTimeoutMilliseconds, nullptr);
   SetTimer(window_, kPulseTimerId, kPulseIntervalMilliseconds, nullptr);
+}
+
+void LiveOverlay::ListenUntilTold() {
+  if (window_ == nullptr || !active_) {
+    return;
+  }
+  until_told_ = true;
+  InvalidateRect(window_, nullptr, FALSE);
 }
 
 void LiveOverlay::PlaceNear(const std::optional<RECT>& anchor) {
@@ -339,8 +348,12 @@ void LiveOverlay::Paint() {
     const auto level = static_cast<BYTE>(std::lround(
         kPulseDimmest + ((kPulseBrightest - kPulseDimmest) * phase)));
     SetTextColor(dc, RGB(level, level, level));
-    DrawTextW(dc, replying_ ? L"Replying" : L"Listening", -1, &text_area,
-              DT_SINGLELINE | DT_NOPREFIX);
+    const auto* label = replying_ ? L"Replying" : L"Listening";
+    if (until_told_) {
+      label =
+          replying_ ? L"Replying until you tap" : L"Listening until you tap";
+    }
+    DrawTextW(dc, label, -1, &text_area, DT_SINGLELINE | DT_NOPREFIX);
   } else {
     // When the text outgrows the overlay, its top scrolls out of view so
     // the newest words stay visible.

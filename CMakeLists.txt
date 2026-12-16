@@ -68,6 +68,7 @@ add_library(sotto_core STATIC
   src/file_transcription.cc
   src/focus_inspector.cc
   src/foreground_app.cc
+  src/hands_free.cc
   src/history.cc
   src/keyboard_hook.cc
   src/live_overlay.cc
@@ -110,6 +111,7 @@ include(GoogleTest)
 add_executable(sotto_tests
   src/dictionary_test.cc
   src/edit_tracker_test.cc
+  src/hands_free_test.cc
   src/history_test.cc
   src/keyboard_hook_test.cc
   src/live_overlay_test.cc

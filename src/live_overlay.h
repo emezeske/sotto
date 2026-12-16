@@ -72,6 +72,9 @@ class LiveOverlay {
   // at PlaceNear, or at the bottom of the screen if that has not come within
   // a moment.
   void ShowListening(bool replying);
+  // The dictation now ends only at a tap, not at a pause: says so while it
+  // waits for speech.
+  void ListenUntilTold();
   // Where the user is typing, in screen coordinates: a caret, a line or a
   // text box. Nothing means unknown.
   void PlaceNear(const std::optional<RECT>& anchor);
@@ -96,6 +99,7 @@ class LiveOverlay {
   std::optional<RECT> anchor_;
   bool active_ = false;
   bool replying_ = false;
+  bool until_told_ = false;
   bool placed_ = false;
   OverlayText text_;
   std::chrono::steady_clock::time_point shown_at_;

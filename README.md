@@ -52,9 +52,17 @@ paste. Any other key reaches the app and then pastes what you have said so
 far. Saying nothing within 5 s cancels quietly, and a hands-free dictation
 always ends after 10 minutes.
 
-The right Windows key works the same way, held or tapped, but replies: the
-text selected where it went down (an LLM's answer, say) is pasted first as a
-Markdown quote, then a blank line, then what you said. Select with the
+A double tap (the second within 500 ms of the first) listens through any
+pause, for long dictation away from the screen: only a tap, Enter, Esc or
+another key ends it, as above. The overlay says "Listening until you tap"
+until the first words arrive. One left running for 30 minutes was
+forgotten, so it is cancelled rather than pasted. The log says what ended
+each hands-free dictation.
+
+The right Windows key works the same way, held, tapped or double-tapped, but
+replies: the text selected where it went down (an LLM's answer, say) is
+pasted first as a Markdown quote, then a blank line, then what you said.
+Select with the
 mouse, press it, speak, and release or pause: selecting took focus from the
 box you are replying in, so if what has focus at the end does not take text,
 the reply goes to the text box that last had focus in the same window (never

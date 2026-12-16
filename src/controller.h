@@ -10,6 +10,7 @@
 #include "audio_capture.h"
 #include "config.h"
 #include "focus_inspector.h"
+#include "hands_free.h"
 #include "history.h"
 #include "keyboard_hook.h"
 #include "live_overlay.h"
@@ -40,8 +41,10 @@ struct ControllerParts {
 // the minimum hold, with no other key) starts a hands-free dictation instead,
 // which ends at a pause in speech, at another tap, or at another key: Esc
 // cancels, Enter pastes and then presses Enter, anything else pastes what was
-// said so far. The reply hotkey does the same, and pastes the text that was
-// selected when it went down as a quote above the dictation.
+// said so far. A double tap makes it listen through any pause, until a tap or
+// a key ends it, and cancels it at a long time limit. The reply hotkey does
+// the same, and pastes the text that was selected when it went down as a
+// quote above the dictation.
 class Controller {
  public:
   static constexpr UINT_PTR kPasteWaitTimerId = 3;
@@ -104,8 +107,10 @@ class Controller {
 
   void StartRecording(Clock::time_point pressed_at, Hotkey hotkey);
   void StartHandsFree();
-  // Ends the recording and has the text pasted.
-  void Finish();
+  void ListenUntilTold();
+  // Ends the recording and has the text pasted. reason is what ended it,
+  // logged for a hands-free dictation.
+  void Finish(const char* reason);
   void Cancel(const char* reason);
   void EnterIdle();
   // Pastes the waiting result once that is safe, or once waiting longer
@@ -118,7 +123,7 @@ class Controller {
 
   State state_ = State::kLoading;
   bool paused_ = false;
-  bool hands_free_ = false;
+  HandsFree hands_free_ = HandsFree::kOff;
   // The hands-free dictation being finished was ended with Enter, which is
   // pressed after the paste.
   bool press_enter_ = false;

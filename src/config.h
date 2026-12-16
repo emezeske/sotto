@@ -41,6 +41,16 @@ struct Config {
   // And always ends after this long: music or a television can keep the VAD
   // hearing speech indefinitely.
   int hands_free_maximum_minutes = 10;
+  // A second tap of the same hotkey this soon after the first press makes a
+  // hands-free dictation listen until a key ends it, through any pause. The
+  // single tap is not delayed to wait for it: the dictation is already
+  // running, and the second tap changes how it ends. Windows' default
+  // double-click time.
+  int double_tap_milliseconds = 500;
+  // A double-tap dictation that runs this long was forgotten, left hearing a
+  // television or music, so it is cancelled rather than pasted. 30 minutes
+  // of audio is about 115 MB held by the recognizer.
+  int until_told_maximum_minutes = 30;
 
   // An open microphone keeps the audio from just before the key press (the
   // pre-roll) and skips the 50 to 150 ms it takes to open the device, but
