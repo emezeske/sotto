@@ -48,6 +48,28 @@ class Results {
     changed_.notify_all();
   }
 
+  void AddSilence(uint64_t utterance_id, bool heard_speech) {
+    {
+      const auto lock = std::scoped_lock{mutex_};
+      silences_.emplace_back(utterance_id, heard_speech);
+    }
+    changed_.notify_all();
+  }
+
+  // The silences reported so far, once there is one or the timeout has
+  // passed.
+  [[nodiscard]] std::vector<std::pair<uint64_t, bool>> WaitForSilence() {
+    auto lock = std::unique_lock{mutex_};
+    changed_.wait_for(lock, kResultTimeout,
+                      [this] { return !silences_.empty(); });
+    return silences_;
+  }
+
+  [[nodiscard]] std::vector<std::pair<uint64_t, bool>> Silences() {
+    const auto lock = std::scoped_lock{mutex_};
+    return silences_;
+  }
+
   void AddPartial(Partial partial) {
     {
       const auto lock = std::scoped_lock{mutex_};
@@ -114,6 +136,7 @@ class Results {
   std::optional<bool> loaded_;
   std::vector<std::pair<uint64_t, std::string>> results_;
   std::vector<Partial> partials_;
+  std::vector<std::pair<uint64_t, bool>> silences_;
 };
 
 class TranscriberTest : public ::testing::Test {
@@ -132,6 +155,10 @@ class TranscriberTest : public ::testing::Test {
             .on_result =
                 [this](uint64_t utterance_id, UtteranceResult result) {
                   results_.Add(utterance_id, std::move(result));
+                },
+            .on_silence =
+                [this](uint64_t utterance_id, bool heard_speech) {
+                  results_.AddSilence(utterance_id, heard_speech);
                 }});
     const auto loaded = results_.WaitUntilReady();
     ASSERT_TRUE(loaded.has_value()) << "the models did not load in time";
@@ -227,6 +254,53 @@ TEST_F(TranscriberTest, PreviewsThePhraseBeingSpoken) {
   for (const auto& text : results_.ProvisionalTexts()) {
     EXPECT_THAT(text, Not(HasSubstr("Mm-hmm")));
   }
+}
+
+// A hands-free dictation ends at a pause: silence after speech, a second
+// longer than the pause, is reported once, as silence after speech.
+TEST_F(TranscriberTest, ReportsAPauseAfterSpeech) {
+  const auto samples = testing::SampleSentence();
+  const auto pause_milliseconds =
+      testing::TestConfig().hands_free_pause_milliseconds + 1000;
+  const auto silence = std::vector<float>(
+      static_cast<size_t>(pause_milliseconds) * kSampleRate / 1000, 0.0F);
+  transcriber_->Begin(8);
+  Push(samples, 0, samples.size());
+  Push(silence, 0, silence.size());
+  const auto silences = results_.WaitForSilence();
+  transcriber_->End();
+  ASSERT_EQ(silences.size(), 1U);
+  EXPECT_EQ(silences[0].first, 8U);
+  EXPECT_TRUE(silences[0].second);
+}
+
+// The pauses inside the sample sentence (0.35 s and 0.6 s) are breaths, not
+// the end of the dictation.
+TEST_F(TranscriberTest, ShortPausesAreNotReported) {
+  const auto samples = testing::SampleSentence();
+  transcriber_->Begin(9);
+  Push(samples, 0, samples.size());
+  transcriber_->End();
+  ASSERT_EQ(results_.WaitForCount(1).size(), 1U);
+  EXPECT_TRUE(results_.Silences().empty());
+}
+
+// A tap that is followed by nothing is reported as silence without speech,
+// so it can be cancelled.
+TEST_F(TranscriberTest, ReportsNoSpeech) {
+  const auto config = testing::TestConfig();
+  const auto silence = std::vector<float>(
+      static_cast<size_t>(config.hands_free_no_speech_milliseconds) *
+              kSampleRate / 1000 +
+          kSampleRate,
+      0.0F);
+  transcriber_->Begin(10);
+  Push(silence, 0, silence.size());
+  const auto silences = results_.WaitForSilence();
+  transcriber_->End();
+  ASSERT_EQ(silences.size(), 1U);
+  EXPECT_EQ(silences[0].first, 10U);
+  EXPECT_FALSE(silences[0].second);
 }
 
 TEST_F(TranscriberTest, CancelledUtteranceDeliversNothing) {

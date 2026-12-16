@@ -28,7 +28,17 @@ FetchContent_Declare(googletest
   DOWNLOAD_EXTRACT_TIMESTAMP TRUE
 )
 set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
-FetchContent_MakeAvailable(sherpa_onnx_binaries googletest)
+# Encodes the dictation history's audio.
+FetchContent_Declare(opus
+  URL https://github.com/xiph/opus/releases/download/v1.5.2/opus-1.5.2.tar.gz
+  URL_HASH SHA256=65c1d2f78b9f2fb20082c38cbe47c951ad5839345876e46941612ee87f9a7ce1
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+)
+set(OPUS_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+set(OPUS_BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
+set(OPUS_INSTALL_PKG_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
+set(OPUS_INSTALL_CMAKE_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
+FetchContent_MakeAvailable(sherpa_onnx_binaries googletest opus)
 
 set(SHERPA_ONNX_LIB_DIR ${sherpa_onnx_binaries_SOURCE_DIR}/lib)
 add_library(sherpa_onnx_c SHARED IMPORTED)
@@ -54,6 +64,7 @@ add_library(sotto_core STATIC
   src/config.cc
   src/controller.cc
   src/dictionary.cc
+  src/edit_tracker.cc
   src/file_transcription.cc
   src/focus_inspector.cc
   src/foreground_app.cc
@@ -61,6 +72,7 @@ add_library(sotto_core STATIC
   src/keyboard_hook.cc
   src/live_overlay.cc
   src/log.cc
+  src/ogg_opus.cc
   src/login_startup.cc
   src/popup_style.cc
   src/preview_decoder.cc
@@ -81,7 +93,7 @@ target_compile_definitions(sotto_core
 )
 target_compile_options(sotto_core PUBLIC /W4 /permissive- /utf-8)
 target_link_libraries(sotto_core
-  PUBLIC sherpa_onnx_c ole32 oleaut32 avrt shell32 dwmapi shcore windowscodecs
+  PUBLIC sherpa_onnx_c ole32 oleaut32 avrt shell32 dwmapi shcore windowscodecs Opus::opus
 )
 add_dependencies(sotto_core sherpa_onnx_runtime)
 
@@ -97,7 +109,9 @@ enable_testing()
 include(GoogleTest)
 add_executable(sotto_tests
   src/dictionary_test.cc
+  src/edit_tracker_test.cc
   src/history_test.cc
+  src/ogg_opus_test.cc
   src/testing/temp_directory.cc
   src/testing/test_audio.cc
   src/text_encoding_test.cc

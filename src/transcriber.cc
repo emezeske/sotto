@@ -17,6 +17,10 @@ Transcriber::Transcriber(const Config& config, Callbacks callbacks)
                                            kSampleRate / 1000)),
       preview_minimum_samples_(static_cast<size_t>(
           config.preview_minimum_milliseconds * kSampleRate / 1000)),
+      pause_samples_(static_cast<size_t>(config.hands_free_pause_milliseconds *
+                                         kSampleRate / 1000)),
+      no_speech_samples_(static_cast<size_t>(
+          config.hands_free_no_speech_milliseconds * kSampleRate / 1000)),
       preview_(config,
                [this](uint64_t generation, std::string text) {
                  Enqueue({.type = CommandType::kPreview,
@@ -96,6 +100,10 @@ void Transcriber::Handle(const Command& command) {
       // Once per utterance, so an edited dictionary.txt applies to the next
       // dictation.
       dictionary_ = dictionary_file_.Current();
+      heard_speech_ = false;
+      silence_reported_ = false;
+      recorded_samples_ = 0;
+      samples_since_speech_ = 0;
       recognizer_->Begin(std::vector<float>(preroll_.begin(), preroll_.end()));
       preroll_.clear();
       return;
@@ -138,7 +146,30 @@ void Transcriber::HandleAudio(const std::vector<float>& samples) {
     callbacks_.on_partial(utterance_id_,
                           dictionary_.Apply(recognizer_->TextSoFar()), {});
   }
+  TrackSilence(samples.size());
   SubmitPreview();
+}
+
+void Transcriber::TrackSilence(size_t samples) {
+  recorded_samples_ += samples;
+  if (recognizer_->InSpeech() || recognizer_->SegmentCount() > 0) {
+    heard_speech_ = true;
+  }
+  if (recognizer_->InSpeech()) {
+    samples_since_speech_ = 0;
+  } else {
+    samples_since_speech_ += samples;
+  }
+  if (silence_reported_) {
+    return;
+  }
+  const auto paused = heard_speech_ && samples_since_speech_ >= pause_samples_;
+  const auto never_spoke =
+      !heard_speech_ && recorded_samples_ >= no_speech_samples_;
+  if (paused || never_spoke) {
+    silence_reported_ = true;
+    callbacks_.on_silence(utterance_id_, heard_speech_);
+  }
 }
 
 void Transcriber::HandlePreview(uint64_t generation, const std::string& text) {

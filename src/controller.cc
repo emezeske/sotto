@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <utility>
 
 #include "foreground_app.h"
 #include "keyboard_hook.h"
@@ -40,20 +41,32 @@ void Controller::OnTranscriberReady(bool loaded) {
 }
 
 void Controller::OnHotkeyDown() {
+  if (paused_) {
+    return;
+  }
+  if (state_ == State::kRecording && hands_free_) {
+    Finish();
+    return;
+  }
   if (state_ == State::kFinalizing) {
     // Started once the previous dictation is pasted; the pre-roll still
     // holds the first words, unless finalizing outlasts it.
     pressed_while_finalizing_ = true;
+    pressed_while_finalizing_at_ = Clock::now();
     return;
   }
   if (state_ != State::kIdle) {
     return;
   }
+  StartRecording(Clock::now());
+}
+
+void Controller::StartRecording(Clock::time_point pressed_at) {
   // Also retries a microphone that failed or went away since the last time.
   if (!parts_.capture.IsRunning()) {
     parts_.capture.Start();
   }
-  pressed_at_ = Clock::now();
+  pressed_at_ = pressed_at;
   app_ = ForegroundAppName();
   parts_.transcriber.Begin(++utterance_id_);
   state_ = State::kRecording;
@@ -84,12 +97,29 @@ void Controller::OnHotkeyUp() {
   if (state_ != State::kRecording) {
     return;
   }
-  released_at_ = Clock::now();
-  if (MillisecondsBetween(pressed_at_, released_at_) <
-      config_.minimum_hold_milliseconds) {
-    Cancel("tap shorter than the minimum hold");
+  // The key-up of the tap that started a hands-free dictation.
+  if (hands_free_) {
     return;
   }
+  if (MillisecondsBetween(pressed_at_, Clock::now()) <
+      config_.minimum_hold_milliseconds) {
+    StartHandsFree();
+    return;
+  }
+  Finish();
+}
+
+void Controller::StartHandsFree() {
+  hands_free_ = true;
+  // Other keys now end the dictation, so the hook reports them all.
+  WatchAllKeys(true);
+  Log("Hands-free dictation");
+}
+
+void Controller::Finish() {
+  released_at_ = Clock::now();
+  hands_free_ = false;
+  WatchAllKeys(false);
   parts_.transcriber.End();
   // Runs alongside the last decode, so it costs no latency. Focus is checked
   // again because the user may have clicked elsewhere while speaking.
@@ -102,15 +132,77 @@ void Controller::OnHotkeyUp() {
   parts_.tray.SetState(TrayIcon::State::kTranscribing);
 }
 
-void Controller::OnOtherKeyWhileHotkeyHeld() {
+void Controller::OnOtherKey(UINT virtual_key) {
   pressed_while_finalizing_ = false;
-  if (state_ == State::kRecording) {
+  if (state_ != State::kRecording) {
+    return;
+  }
+  if (!hands_free_) {
     Cancel("another key was pressed with the hotkey");
+    return;
+  }
+  if (virtual_key == VK_ESCAPE) {
+    Cancel("Esc during a hands-free dictation");
+    return;
+  }
+  // Enter sends: the dictation is pasted, then Enter is pressed. The hook
+  // kept the user's own Enter from the app, so nothing is sent early.
+  if (virtual_key == VK_RETURN) {
+    press_enter_ = true;
+    Finish();
+    return;
+  }
+  // Back at the keyboard: what was said so far is pasted, after the key that
+  // was typed.
+  Finish();
+}
+
+void Controller::OnSilence(uint64_t utterance_id, bool heard_speech) {
+  if (state_ != State::kRecording || !hands_free_ ||
+      utterance_id != utterance_id_) {
+    return;
+  }
+  if (!heard_speech) {
+    Cancel("no speech after the tap");
+    return;
+  }
+  Finish();
+}
+
+void Controller::SetPaused(bool paused) {
+  if (paused == paused_) {
+    return;
+  }
+  paused_ = paused;
+  Log("Dictation {}", paused ? "paused" : "resumed");
+  if (paused) {
+    pressed_while_finalizing_ = false;
+    if (state_ == State::kRecording) {
+      Cancel("paused");
+    } else if (state_ == State::kIdle) {
+      EnterIdle();
+    }
+    return;
+  }
+  if (state_ == State::kPaused) {
+    if (config_.keep_microphone_open) {
+      parts_.capture.Start();
+    }
+    EnterIdle();
   }
 }
 
-void Controller::CheckHotkeyStillHeld() {
+void Controller::CheckRecording() {
   if (state_ != State::kRecording) {
+    return;
+  }
+  if (hands_free_) {
+    if (Clock::now() - pressed_at_ >=
+        std::chrono::minutes{config_.hands_free_maximum_minutes}) {
+      Log("Hands-free dictation reached its {} minute limit",
+          config_.hands_free_maximum_minutes);
+      Finish();
+    }
     return;
   }
   const auto key_state =
@@ -141,9 +233,14 @@ void Controller::OnTranscript(uint64_t utterance_id,
     return;
   }
   parts_.overlay.Hide();
+  const auto press_enter = std::exchange(press_enter_, false);
   if (result.text.empty()) {
     Log("Heard nothing in {:.1f} s of audio",
         static_cast<double>(result.audio.size()) / kSampleRate);
+    // The user's Enter was held back; with nothing to paste it still counts.
+    if (press_enter) {
+      static_cast<void>(parts_.inserter.PressEnter());
+    }
     EnterIdle();
     return;
   }
@@ -154,8 +251,10 @@ void Controller::OnTranscript(uint64_t utterance_id,
       FocusVerdict{FocusKind::kUnknown, "still inspecting"});
   auto pasted = false;
   if (focus.kind != FocusKind::kNotTextInput) {
-    pasted = parts_.inserter.Insert(
-        config_.append_trailing_space ? result.text + ' ' : result.text);
+    // No trailing space for a message about to be sent.
+    const auto separate = config_.append_trailing_space && !press_enter;
+    pasted = parts_.inserter.Insert(separate ? result.text + ' ' : result.text,
+                                    press_enter);
   }
   if (!pasted) {
     parts_.unpasted.Show(result.text);
@@ -167,26 +266,39 @@ void Controller::OnTranscript(uint64_t utterance_id,
   const auto characters = std::ranges::count_if(result.text, [](char c) {
     return (static_cast<unsigned char>(c) & 0xC0U) != 0x80U;
   });
+  auto outcome = "Could not paste";
+  if (pasted) {
+    outcome = press_enter ? "Pasted and sent" : "Pasted";
+  }
   Log("{} {} chars into {} ({}): held {:.0f} ms, {} segments, final decode "
       "{:.0f} ms, release to insert {:.0f} ms",
-      pasted ? "Pasted" : "Could not paste", characters, app_,
-      focus.description, hold_milliseconds, result.segment_count,
-      result.finish_milliseconds, release_to_insert_milliseconds);
+      outcome, characters, app_, focus.description, hold_milliseconds,
+      result.segment_count, result.finish_milliseconds,
+      release_to_insert_milliseconds);
 
-  parts_.history.Record(
+  const auto history_id = parts_.history.Record(
       {.app = app_,
        .text = result.text,
        .raw_text = result.raw_text,
        .audio = &result.audio,
        .pasted = pasted,
+       .pressed_enter = pasted && press_enter,
        .segment_count = result.segment_count,
        .hold_milliseconds = hold_milliseconds,
        .finish_milliseconds = result.finish_milliseconds,
        .release_to_insert_milliseconds = release_to_insert_milliseconds});
+  // What the user then changes in the text box is what Sotto got wrong. A
+  // sent message cannot be changed.
+  if (pasted && !press_enter) {
+    parts_.focus.Watch(history_id, result.text);
+  }
   EnterIdle();
 }
 
 void Controller::Cancel(const char* reason) {
+  hands_free_ = false;
+  press_enter_ = false;
+  WatchAllKeys(false);
   parts_.transcriber.Cancel();
   if (!config_.keep_microphone_open) {
     parts_.capture.Stop();
@@ -198,11 +310,20 @@ void Controller::Cancel(const char* reason) {
 }
 
 void Controller::EnterIdle() {
+  if (paused_) {
+    state_ = State::kPaused;
+    parts_.tray.SetState(TrayIcon::State::kPaused);
+    // Lets other apps have the microphone, and turns off Windows' indicator.
+    parts_.capture.Stop();
+    return;
+  }
   state_ = State::kIdle;
   parts_.tray.SetState(TrayIcon::State::kIdle);
   if (pressed_while_finalizing_) {
     pressed_while_finalizing_ = false;
-    OnHotkeyDown();
+    // From the real press, so a hold that began while finalizing is not
+    // taken for a tap.
+    StartRecording(pressed_while_finalizing_at_);
   }
 }
 

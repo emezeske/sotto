@@ -19,20 +19,33 @@ uv run scripts/run.py
 The first build downloads the prebuilt sherpa-onnx libraries and GoogleTest.
 `run.py` stops a running Sotto cleanly, builds, and starts the new build.
 Sotto runs in the tray, its icon (`assets/tray-icon.png`, built into the
-exe) grey when idle, red while listening, amber while transcribing, and
-purple if it failed to start. Clicking it lists the last ten dictations; one
-more click copies one. Its menu also turns "Start at login" on and off.
+exe) grey when idle, red while listening, amber while transcribing, faded
+while paused, and purple if it failed to start. Clicking it lists the last
+ten dictations; one more click copies one. Its menu also has "Pause
+dictation", which releases the microphone and ignores Right Ctrl until
+unchecked (a restart always comes back unpaused), and "Start at login".
 `sotto.exe --console` also prints the log to a console window.
 
 Pressing any other key while holding Right Ctrl cancels, so Right Ctrl
-shortcuts still work. A tap shorter than 250 ms is ignored. Pressing Right
-Ctrl while the last dictation is still being transcribed starts the next
-one as soon as that is pasted.
+shortcuts still work. Pressing Right Ctrl while the last dictation is still
+being transcribed starts the next one as soon as that is pasted.
+
+A tap of Right Ctrl (under 250 ms) starts a hands-free dictation instead. It
+ends and pastes when you stop speaking for about 1.5 s (0.25 s for the
+voice detector plus `hands_free_pause_milliseconds` in `config.h`), or at
+another tap. Enter ends it by pasting and then pressing Enter, which sends a
+chat message; Esc cancels it. Sotto keeps both keys from the app while a
+hands-free dictation runs, so the app never sees your Enter before the
+paste. Any other key reaches the app and then pastes what you have said so
+far. Saying nothing within 5 s cancels quietly, and a hands-free dictation
+always ends after 10 minutes.
 
 While you speak, a strip just above the text cursor (or at the bottom of the
 screen, if the cursor cannot be found) shows the text so far: white for what
 is final, grey for the phrase still being spoken, which a second copy of the
-model re-decodes from scratch as fast as it can. It never takes focus. If the
+model re-decodes from scratch as fast as it can. It grows as tall as the
+room above the cursor allows (or below it, where there is more room), then
+scrolls. It never takes focus. If the
 focused window does not take text (the desktop, a list, a button), or Windows
 blocks the paste, Sotto shows the text with Copy and Close buttons instead;
 that window does not take focus either, so Copy then Ctrl+V pastes where you
@@ -43,8 +56,14 @@ were.
 Everything personal lives in `%LOCALAPPDATA%\Sotto`, never in the repo:
 
 - `sotto.log`: startup and per-dictation timings.
-- `history\history.jsonl` and `history\audio\`: every dictation, with its
-  text and audio.
+- `history\history.jsonl` and `history\audio\`: every dictation, kept
+  forever, with its text and its audio as Opus at 32 kbps (about 14 MB per
+  hour of speech).
+- `history\edits.jsonl`: what you did to each pasted dictation. After a
+  paste Sotto reads the text box every 300 ms until your next dictation, the
+  box empties or loses focus, or a minute passes, and records the dictation
+  as you left it. Only that span is kept, never the rest of the box, and
+  password fields are never read.
 - `wispr\`: everything `scripts/export-wispr-history.py` copies out of Wispr
   Flow (see below).
 
@@ -57,14 +76,17 @@ own text too, as `asrText`.
 
 ## How it works
 
-One process, five threads:
+One process, six threads:
 
 - **UI thread**: the low-level keyboard hook, the tray icon, the state
   machine (`controller.cc`), the overlay and pasting.
 - **Focus thread**: at key-down, finds the caret through the Win32 caret or
   UI Automation, to place the overlay; at key-up, asks whether the focused
-  element takes text, alongside the last decode so it costs no latency. A
-  verdict not ready in time counts as "takes text".
+  element takes text, alongside the last decode so it costs no latency (a
+  verdict not ready in time counts as "takes text"); after a paste, watches
+  the text box for edits.
+- **History thread**: encodes the audio and appends the history files, so a
+  slow disk never holds up the UI thread.
 - **Preview thread**: its own copy of the model, decoding the phrase still
   being spoken for the overlay, so the transcriber never waits for it.
 - **Audio thread**: WASAPI capture at 16 kHz mono. The microphone stays open

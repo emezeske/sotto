@@ -29,6 +29,12 @@ struct ControllerParts {
 };
 
 // The dictation state machine. UI thread only.
+//
+// Holding the hotkey dictates until it is released. A tap (released within
+// the minimum hold, with no other key) starts a hands-free dictation instead,
+// which ends at a pause in speech, at another tap, or at another key: Esc
+// cancels, Enter pastes and then presses Enter, anything else pastes what was
+// said so far.
 class Controller {
  public:
   Controller(const Config& config, ControllerParts parts);
@@ -44,22 +50,43 @@ class Controller {
   void OnTranscriberReady(bool loaded);
   void OnHotkeyDown();
   void OnHotkeyUp();
-  void OnOtherKeyWhileHotkeyHeld();
-  // Called a few times a second. While recording, ends the dictation if the
-  // hotkey is no longer down though its key-up never arrived, which would
-  // otherwise leave Sotto recording until the next press.
-  void CheckHotkeyStillHeld();
+  // Another key went down: while the hotkey is held, or during a hands-free
+  // dictation.
+  void OnOtherKey(UINT virtual_key);
+  // Called a few times a second while running. Ends a hold-to-dictate
+  // recording whose hotkey is no longer down though its key-up never
+  // arrived, which would otherwise record until the next press, and a
+  // hands-free one that reached its time limit.
+  void CheckRecording();
   void OnPartialText(uint64_t utterance_id,
                      const std::string& final_text,
                      const std::string& provisional_text);
+  // The transcriber heard the speaker stop, or heard no speech at all.
+  void OnSilence(uint64_t utterance_id, bool heard_speech);
   // The focus inspector finished; its verdict is ready to read.
   void OnFocusVerdict();
   void OnTranscript(uint64_t utterance_id, const UtteranceResult& result);
 
+  // Paused, the microphone is released and the hotkey ignored. A dictation
+  // being transcribed still finishes.
+  void SetPaused(bool paused);
+  [[nodiscard]] bool Paused() const { return paused_; }
+
  private:
-  enum class State { kLoading, kIdle, kRecording, kFinalizing, kFailed };
+  enum class State {
+    kLoading,
+    kIdle,
+    kRecording,
+    kFinalizing,
+    kFailed,
+    kPaused
+  };
   using Clock = std::chrono::steady_clock;
 
+  void StartRecording(Clock::time_point pressed_at);
+  void StartHandsFree();
+  // Ends the recording and has the text pasted.
+  void Finish();
   void Cancel(const char* reason);
   void EnterIdle();
 
@@ -67,11 +94,17 @@ class Controller {
   ControllerParts parts_;
 
   State state_ = State::kLoading;
+  bool paused_ = false;
+  bool hands_free_ = false;
+  // The hands-free dictation being finished was ended with Enter, which is
+  // pressed after the paste.
+  bool press_enter_ = false;
   // Between key-down and the first focus verdict, which places the overlay.
   bool awaiting_placement_ = false;
   // The hotkey went down while the previous dictation was finalizing and is
   // still held.
   bool pressed_while_finalizing_ = false;
+  Clock::time_point pressed_while_finalizing_at_;
   uint64_t utterance_id_ = 0;
   std::string app_;
   Clock::time_point pressed_at_;

@@ -22,12 +22,15 @@ namespace {
 constexpr auto kOpenDataFolderCommand = UINT_PTR{1};
 constexpr auto kQuitCommand = UINT_PTR{2};
 constexpr auto kStartAtLoginCommand = UINT_PTR{3};
+constexpr auto kPauseCommand = UINT_PTR{4};
 constexpr auto kFirstRecentCommand = UINT_PTR{100};
 constexpr auto kMenuLabelCharacters = size_t{60};
 
 struct StateLook {
-  COLORREF color;
-  const wchar_t* tooltip;
+  COLORREF color = 0;
+  const wchar_t* tooltip = nullptr;
+  // Paused is faded as well as grey, to read as switched off.
+  float opacity = 1.0F;
 };
 
 // The red of the logo, which each state's color replaces.
@@ -37,13 +40,14 @@ constexpr auto kLogoRedBlue = BYTE{42};
 constexpr auto kLogoRed = RGB(kLogoRedRed, kLogoRedGreen, kLogoRedBlue);
 
 // Indexed by TrayIcon::State.
-constexpr auto kLooks = std::array<StateLook, 5>{{
+constexpr auto kLooks = std::array<StateLook, 6>{{
     {RGB(90, 120, 170), L"Sotto: loading models"},
     {RGB(150, 150, 150), L"Sotto: hold Right Ctrl to dictate"},
     {kLogoRed, L"Sotto: listening"},
     {RGB(240, 170, 30), L"Sotto: transcribing"},
     {RGB(140, 60, 160),
      L"Sotto: failed to start, see sotto.log in the data folder"},
+    {RGB(120, 120, 120), L"Sotto: paused", 0.45F},
 }};
 
 // The logo, built into the exe as a PNG, decoded and scaled to size by size
@@ -165,7 +169,7 @@ uint32_t TintPixel(uint32_t pixel, COLORREF color) {
 
 HICON CreateLogoIcon(const std::vector<uint32_t>& logo,
                      int size,
-                     COLORREF color) {
+                     const StateLook& look) {
   auto header = BITMAPV5HEADER{};
   header.bV5Size = sizeof(header);
   header.bV5Width = size;
@@ -189,8 +193,16 @@ HICON CreateLogoIcon(const std::vector<uint32_t>& logo,
   }
 
   auto* pixels = static_cast<uint32_t*>(bits);
-  std::ranges::transform(logo, pixels, [color](uint32_t pixel) {
-    return TintPixel(pixel, color);
+  std::ranges::transform(logo, pixels, [&look](uint32_t pixel) {
+    const auto tinted = TintPixel(pixel, look.color);
+    // Premultiplied, so fading scales every channel, alpha included.
+    auto faded = uint32_t{0};
+    for (auto shift = 0U; shift < 32U; shift += 8U) {
+      const auto channel = static_cast<float>((tinted >> shift) & 0xFFU);
+      faded |= static_cast<uint32_t>(std::lround(channel * look.opacity))
+               << shift;
+    }
+    return faded;
   });
 
   // Rows of a monochrome bitmap are padded to 16 bits. With alpha the mask
@@ -212,7 +224,7 @@ TrayIcon::TrayIcon(HWND window, UINT callback_message) : window_(window) {
   const auto logo = LoadLogoPixels(size);
   if (!logo.empty()) {
     for (auto index = size_t{0}; index < icons_.size(); ++index) {
-      icons_[index] = CreateLogoIcon(logo, size, kLooks[index].color);
+      icons_[index] = CreateLogoIcon(logo, size, kLooks[index]);
       if (icons_[index] == nullptr) {
         Log("Tray: creating an icon failed (error {})", GetLastError());
       }
@@ -252,7 +264,8 @@ void TrayIcon::Update(DWORD message) {
 }
 
 TrayIcon::MenuChoice TrayIcon::ShowMenu(const std::deque<std::string>& recent,
-                                        bool starts_at_login) {
+                                        bool starts_at_login,
+                                        bool paused) {
   const auto menu = CreatePopupMenu();
   if (menu == nullptr) {
     return {};
@@ -265,6 +278,8 @@ TrayIcon::MenuChoice TrayIcon::ShowMenu(const std::deque<std::string>& recent,
     AppendMenuW(menu, MF_STRING, kFirstRecentCommand + index, label.c_str());
   }
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(menu, MF_STRING | (paused ? MF_CHECKED : MF_UNCHECKED),
+              kPauseCommand, L"Pause dictation");
   AppendMenuW(menu, MF_STRING | (starts_at_login ? MF_CHECKED : MF_UNCHECKED),
               kStartAtLoginCommand, L"Start at login");
   AppendMenuW(menu, MF_STRING, kOpenDataFolderCommand, L"Open data folder");
@@ -284,6 +299,9 @@ TrayIcon::MenuChoice TrayIcon::ShowMenu(const std::deque<std::string>& recent,
   }
   if (command == kQuitCommand) {
     return {.kind = MenuChoice::Kind::kQuit};
+  }
+  if (command == kPauseCommand) {
+    return {.kind = MenuChoice::Kind::kTogglePause};
   }
   if (command == kStartAtLoginCommand) {
     return {.kind = MenuChoice::Kind::kToggleStartAtLogin};

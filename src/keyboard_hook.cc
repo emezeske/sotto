@@ -1,5 +1,7 @@
 #include "keyboard_hook.h"
 
+#include <bitset>
+
 namespace sotto {
 
 namespace {
@@ -10,13 +12,22 @@ HHOOK hook = nullptr;
 HWND hook_target = nullptr;
 UINT hotkey = 0;
 bool hotkey_held = false;
+bool watching_all_keys = false;
+// Keys whose key-down was swallowed, so that their key-up is too.
+std::bitset<256> swallowed;
 
-void HandleKeyEvent(WPARAM message, const KBDLLHOOKSTRUCT& event) {
+// Whether the event is kept from the focused app.
+bool HandleKeyEvent(WPARAM message, const KBDLLHOOKSTRUCT& event) {
   // Our own Ctrl+V, and anything else synthesized, is not the user typing.
   if ((event.flags & LLKHF_INJECTED) != 0) {
-    return;
+    return false;
   }
   const auto is_down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
+  const auto key = event.vkCode & 0xFFU;
+  if (!is_down && swallowed.test(key)) {
+    swallowed.reset(key);
+    return true;
+  }
   if (event.vkCode == hotkey) {
     // Key repeat sends more key-downs while held; only the first counts.
     if (is_down && !hotkey_held) {
@@ -26,11 +37,22 @@ void HandleKeyEvent(WPARAM message, const KBDLLHOOKSTRUCT& event) {
       hotkey_held = false;
       PostMessageW(hook_target, kHotkeyUpMessage, 0, 0);
     }
-    return;
+    return false;
   }
-  if (is_down && hotkey_held) {
-    PostMessageW(hook_target, kOtherKeyWhileHotkeyHeldMessage, event.vkCode, 0);
+  if (!is_down || !(hotkey_held || watching_all_keys)) {
+    return false;
   }
+  PostMessageW(hook_target, kOtherKeyMessage, event.vkCode, 0);
+  // During a hands-free dictation, Enter and Esc are commands to Sotto: Enter
+  // reaching the app first would send a chat message before the dictation
+  // is pasted into it, and Esc might clear the box or close a panel.
+  const auto is_command =
+      event.vkCode == VK_RETURN || event.vkCode == VK_ESCAPE;
+  if (watching_all_keys && is_command) {
+    swallowed.set(key);
+    return true;
+  }
+  return false;
 }
 
 LRESULT CALLBACK LowLevelKeyboardProcedure(int code,
@@ -39,7 +61,10 @@ LRESULT CALLBACK LowLevelKeyboardProcedure(int code,
   if (code == HC_ACTION) {
     // A low-level keyboard hook receives its event as a pointer in LPARAM.
     // NOLINTNEXTLINE(performance-no-int-to-ptr)
-    HandleKeyEvent(w_param, *reinterpret_cast<const KBDLLHOOKSTRUCT*>(l_param));
+    const auto& event = *reinterpret_cast<const KBDLLHOOKSTRUCT*>(l_param);
+    if (HandleKeyEvent(w_param, event)) {
+      return 1;
+    }
   }
   return CallNextHookEx(nullptr, code, w_param, l_param);
 }
@@ -55,6 +80,8 @@ bool InstallKeyboardHook(HWND target, UINT hotkey_virtual_key) {
 }
 
 void ForgetHotkeyHeld() { hotkey_held = false; }
+
+void WatchAllKeys(bool watch) { watching_all_keys = watch; }
 
 void UninstallKeyboardHook() {
   if (hook != nullptr) {

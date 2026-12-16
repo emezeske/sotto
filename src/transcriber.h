@@ -36,6 +36,9 @@ class Transcriber {
     // At End(), with the utterance's final result.
     std::function<void(uint64_t utterance_id, UtteranceResult result)>
         on_result;
+    // At most once an utterance: speech stopped for the hands-free pause
+    // (heard_speech), or none came within the no-speech limit.
+    std::function<void(uint64_t utterance_id, bool heard_speech)> on_silence;
   };
 
   // Loads the models on the worker thread.
@@ -72,6 +75,7 @@ class Transcriber {
   void Handle(const Command& command);
   void HandleAudio(const std::vector<float>& samples);
   void HandlePreview(uint64_t generation, const std::string& text);
+  void TrackSilence(size_t samples);
   void SubmitPreview();
   void KeepPreroll(const std::vector<float>& samples);
 
@@ -79,6 +83,8 @@ class Transcriber {
   const Callbacks callbacks_;
   const size_t preroll_samples_;
   const size_t preview_minimum_samples_;
+  const size_t pause_samples_;
+  const size_t no_speech_samples_;
 
   std::mutex mutex_;
   std::condition_variable wake_;
@@ -103,6 +109,11 @@ class Transcriber {
   uint64_t generation_ = 0;
   uint64_t previewed_generation_ = 0;
   size_t previewed_samples_ = 0;
+  // For on_silence, per utterance.
+  bool heard_speech_ = false;
+  bool silence_reported_ = false;
+  size_t recorded_samples_ = 0;
+  size_t samples_since_speech_ = 0;
 
   // Declared last: members are destroyed in reverse order, and the worker
   // uses every member above until the destructor has joined it.

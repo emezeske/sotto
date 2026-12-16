@@ -7,6 +7,11 @@ the design, the threads, and evaluation against Wispr Flow.
 
 ## Hard rules
 
+- **Sotto is for one person on one machine: this Windows 11 PC.** It is
+  not general software. No code paths for older Windows versions, other
+  hardware or other users, and no options for what the owner has not asked
+  to vary. The simplest thing that is exactly right for this machine wins;
+  ordinary error handling still applies.
 - **Latency is the product.** A change on the dictation path reports its
   effect on the `release to insert` time in `sotto.log`; a recognition change
   reports `scripts/compare-with-wispr.py` before and after.

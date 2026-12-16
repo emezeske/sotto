@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstring>
+#include <span>
 
 #include "log.h"
 #include "text_encoding.h"
@@ -99,19 +100,18 @@ std::vector<std::pair<UINT, std::vector<uint8_t>>> SnapshotOpenClipboard() {
   return snapshot;
 }
 
-bool SendPasteKeystroke() {
-  auto inputs = std::array<INPUT, 4>{};
-  for (auto& input : inputs) {
-    input.type = INPUT_KEYBOARD;
-  }
-  inputs[0].ki.wVk = VK_CONTROL;
-  inputs[1].ki.wVk = 'V';
-  inputs[2].ki.wVk = 'V';
-  inputs[2].ki.dwFlags = KEYEVENTF_KEYUP;
-  inputs[3].ki.wVk = VK_CONTROL;
-  inputs[3].ki.dwFlags = KEYEVENTF_KEYUP;
-  const auto sent =
-      SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT));
+INPUT KeyEvent(WORD virtual_key, bool up) {
+  auto input = INPUT{};
+  input.type = INPUT_KEYBOARD;
+  input.ki.wVk = virtual_key;
+  input.ki.dwFlags = up ? KEYEVENTF_KEYUP : 0;
+  return input;
+}
+
+// Sends the keys as one batch, so nothing the user types lands between them.
+bool SendKeys(std::span<const INPUT> inputs) {
+  const auto sent = SendInput(static_cast<UINT>(inputs.size()),
+                              const_cast<INPUT*>(inputs.data()), sizeof(INPUT));
   if (sent != inputs.size()) {
     Log("Insert: SendInput was blocked (error {}); the focused app may run "
         "elevated",
@@ -146,7 +146,7 @@ TextInserter::~TextInserter() {
   }
 }
 
-bool TextInserter::Insert(const std::string& utf8_text) {
+bool TextInserter::Insert(const std::string& utf8_text, bool press_enter) {
   if (!OpenClipboardWithRetry(owner_)) {
     return false;
   }
@@ -170,7 +170,18 @@ bool TextInserter::Insert(const std::string& utf8_text) {
     Log("Insert: putting the text on the clipboard failed");
     return false;
   }
-  return SendPasteKeystroke();
+  const auto paste =
+      std::array{KeyEvent(VK_CONTROL, false), KeyEvent('V', false),
+                 KeyEvent('V', true),         KeyEvent(VK_CONTROL, true),
+                 KeyEvent(VK_RETURN, false),  KeyEvent(VK_RETURN, true)};
+  // Enter goes in the same batch, so the app handles it after the paste.
+  return SendKeys(std::span{paste}.first(press_enter ? 6 : 4));
+}
+
+bool TextInserter::PressEnter() {
+  const auto enter =
+      std::array{KeyEvent(VK_RETURN, false), KeyEvent(VK_RETURN, true)};
+  return SendKeys(enter);
 }
 
 void TextInserter::RestoreClipboard() {

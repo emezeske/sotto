@@ -23,9 +23,12 @@ class TextInserter {
   TextInserter(TextInserter&&) = delete;
   TextInserter& operator=(TextInserter&&) = delete;
 
-  // False, with the reason logged, if the text could not be put on the
-  // clipboard or the keystroke could not be sent.
-  bool Insert(const std::string& utf8_text);
+  // Pastes the text, then presses Enter if press_enter. False, with the
+  // reason logged, if the text could not be put on the clipboard or the keys
+  // could not be sent.
+  bool Insert(const std::string& utf8_text, bool press_enter);
+  // Enter alone, for a send with nothing dictated.
+  bool PressEnter();
   // Called on the owner's WM_TIMER for kRestoreTimerId.
   void RestoreClipboard();
 

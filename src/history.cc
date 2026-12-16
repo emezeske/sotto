@@ -10,7 +10,7 @@
 
 #include "config.h"
 #include "log.h"
-#include "wav_file.h"
+#include "ogg_opus.h"
 
 namespace sotto {
 
@@ -153,7 +153,7 @@ std::optional<std::string> JsonStringField(std::string_view json,
 }
 
 History::History(std::filesystem::path directory)
-    : directory_(std::move(directory)) {
+    : directory_(std::move(directory)), writer_([this] { Run(); }) {
   auto error = std::error_code{};
   std::filesystem::create_directories(directory_ / "audio", error);
   if (error) {
@@ -161,6 +161,60 @@ History::History(std::filesystem::path directory)
         error.message());
   }
   LoadRecent();
+}
+
+History::~History() {
+  {
+    const auto lock = std::scoped_lock{mutex_};
+    stopping_ = true;
+  }
+  changed_.notify_all();
+  writer_.join();
+}
+
+void History::Enqueue(Write write) {
+  {
+    const auto lock = std::scoped_lock{mutex_};
+    writes_.push_back(std::move(write));
+  }
+  changed_.notify_all();
+}
+
+bool History::Flush(std::chrono::milliseconds timeout) {
+  auto lock = std::unique_lock{mutex_};
+  return changed_.wait_for(lock, timeout,
+                           [this] { return writes_.empty() && !writing_; });
+}
+
+void History::Run() {
+  for (;;) {
+    auto write = Write{};
+    {
+      auto lock = std::unique_lock{mutex_};
+      changed_.wait(lock, [this] { return stopping_ || !writes_.empty(); });
+      // Stopping still drains the queue: nothing recorded is lost.
+      if (writes_.empty()) {
+        return;
+      }
+      write = std::move(writes_.front());
+      writes_.pop_front();
+      writing_ = true;
+    }
+    if (!write.audio_path.empty()) {
+      static_cast<void>(WriteOggOpus(write.audio_path, write.audio));
+    }
+    auto stream = std::ofstream{directory_ / write.file,
+                                std::ios::app | std::ios::binary};
+    stream << write.line;
+    if (!stream) {
+      Log("History: appending to {} failed", write.file);
+    }
+    {
+      const auto lock = std::scoped_lock{mutex_};
+      writing_ = false;
+    }
+    changed_.notify_all();
+  }
 }
 
 void History::LoadRecent() {
@@ -200,15 +254,12 @@ void History::LoadRecent() {
                  texts.rbegin() + static_cast<ptrdiff_t>(count));
 }
 
-void History::Record(const HistoryEntry& entry) {
+std::string History::Record(const HistoryEntry& entry) {
   const auto now = std::chrono::floor<std::chrono::milliseconds>(
       std::chrono::system_clock::now());
   // Millisecond precision makes the name unique; %S prints the fraction.
   const auto id = std::format("{:%Y%m%dT%H%M%S}Z", now);
-  const auto audio_file = "audio/" + id + ".wav";
-  if (entry.audio != nullptr) {
-    static_cast<void>(WriteWav(directory_ / audio_file, *entry.audio));
-  }
+  const auto audio_file = "audio/" + id + ".opus";
 
   const auto duration_seconds =
       entry.audio != nullptr
@@ -216,24 +267,37 @@ void History::Record(const HistoryEntry& entry) {
           : 0.0;
   const auto line = std::format(
       "{{\"id\":{},\"timestamp\":\"{:%Y-%m-%dT%H:%M:%S}Z\",\"app\":{},"
-      "\"text\":{},\"asrText\":{},\"pasted\":{},\"audio\":{},"
+      "\"text\":{},\"asrText\":{},\"pasted\":{},\"pressedEnter\":{},"
+      "\"audio\":{},"
       "\"durationSeconds\":{:.3f},\"segments\":{},\"holdMs\":{:.0f},"
       "\"finishMs\":{:.1f},\"releaseToInsertMs\":{:.1f}}}\n",
       JsonString(id), now, JsonString(entry.app), JsonString(entry.text),
-      JsonString(entry.raw_text), entry.pasted, JsonString(audio_file),
-      duration_seconds, entry.segment_count, entry.hold_milliseconds,
-      entry.finish_milliseconds, entry.release_to_insert_milliseconds);
-  auto stream = std::ofstream{directory_ / "history.jsonl",
-                              std::ios::app | std::ios::binary};
-  stream << line;
-  if (!stream) {
-    Log("History: appending to history.jsonl failed");
+      JsonString(entry.raw_text), entry.pasted, entry.pressed_enter,
+      JsonString(audio_file), duration_seconds, entry.segment_count,
+      entry.hold_milliseconds, entry.finish_milliseconds,
+      entry.release_to_insert_milliseconds);
+  auto write = Write{.file = "history.jsonl", .line = line};
+  if (entry.audio != nullptr) {
+    write.audio_path = directory_ / audio_file;
+    write.audio = *entry.audio;
   }
+  Enqueue(std::move(write));
 
   recent_.push_front(entry.text);
   if (recent_.size() > kRecentCount) {
     recent_.pop_back();
   }
+  return id;
+}
+
+void History::RecordEdit(const EditEntry& entry) {
+  Enqueue(
+      {.file = "edits.jsonl",
+       .line = std::format("{{\"id\":{},\"editedText\":{},\"changed\":{},"
+                           "\"endReason\":{},\"watchedSeconds\":{:.1f}}}\n",
+                           JsonString(entry.id), JsonString(entry.edited_text),
+                           entry.changed, JsonString(entry.end_reason),
+                           entry.watched_seconds)});
 }
 
 }  // namespace sotto

@@ -19,7 +19,18 @@ struct Config {
   // Hold to dictate. Any other key pressed while it is held cancels, so
   // chords with it still work.
   UINT hotkey_virtual_key = VK_RCONTROL;
+  // A shorter press is a tap, which starts a hands-free dictation.
   int minimum_hold_milliseconds = 250;
+  // A hands-free dictation ends when speech has stopped for this long,
+  // counted from where the VAD decides speech ended, which itself takes
+  // vad_minimum_silence_seconds of silence: about 1.5 s in all, chosen by
+  // feel.
+  int hands_free_pause_milliseconds = 1250;
+  // And is cancelled if no speech comes within this long of the tap.
+  int hands_free_no_speech_milliseconds = 5000;
+  // And always ends after this long: music or a television can keep the VAD
+  // hearing speech indefinitely.
+  int hands_free_maximum_minutes = 10;
 
   // An open microphone keeps the audio from just before the key press (the
   // pre-roll) and skips the 50 to 150 ms it takes to open the device, but

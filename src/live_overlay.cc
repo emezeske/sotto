@@ -12,7 +12,6 @@ namespace sotto {
 namespace {
 
 constexpr auto kClassName = L"SottoLiveOverlay";
-constexpr auto kOpacity = BYTE{235};
 
 constexpr auto kPulseTimerId = UINT_PTR{1};
 constexpr auto kPulseIntervalMilliseconds = UINT{50};
@@ -33,8 +32,9 @@ constexpr auto kAnchoredWidthFraction = 0.45F;
 constexpr auto kAnchorGapDips = 6.0F;
 constexpr auto kPaddingDips = 12.0F;
 constexpr auto kFontSizeDips = 15.0F;
-// Past this many lines the overlay scrolls to keep the newest text in view.
-constexpr auto kMaximumLines = 4;
+// Kept free above the overlay at the bottom of the screen, which grows up to
+// the top of the work area less this.
+constexpr auto kTopMarginDips = 24.0F;
 
 constexpr COLORREF kProvisionalText = RGB(140, 140, 140);
 
@@ -62,7 +62,9 @@ LiveOverlay::LiveOverlay(HINSTANCE instance, HWND owner) {
     Log("Overlay: creating the window failed (error {})", GetLastError());
     return;
   }
-  SetLayeredWindowAttributes(window_, 0, kOpacity, LWA_ALPHA);
+  // Layered only for click-through; fully opaque, since text showing
+  // through from behind is hard to read.
+  SetLayeredWindowAttributes(window_, 0, 255, LWA_ALPHA);
   RoundCorners(window_);
 }
 
@@ -163,24 +165,42 @@ void LiveOverlay::Layout() {
   SelectObject(dc, previous_font);
   ReleaseDC(window_, dc);
 
-  const auto visible_height =
-      std::min(text_height_, line_height * kMaximumLines);
-  const auto height = (2 * padding) + visible_height;
-
-  auto bounds = PlaceAtBottom(metrics_, width, height);
+  // As tall as the text, up to the room there is; past that the top of the
+  // text scrolls out of view (Paint). At least one line always shows.
+  const auto wanted_height = (2 * padding) + text_height_;
+  const auto minimum_height = (2 * padding) + line_height;
+  auto bounds = RECT{};
   if (anchor_.has_value()) {
     // Above the line being typed on, so it reads like the line's own draft,
-    // growing upward; below it where there is no room above.
+    // growing upward; below it when there is more room there.
     const auto gap = metrics_.Pixels(kAnchorGapDips);
     const auto left = std::clamp(static_cast<int>(anchor_->left) - padding,
                                  static_cast<int>(work.left),
                                  static_cast<int>(work.right) - width);
-    auto top = static_cast<int>(anchor_->top) - gap - height;
-    if (top < work.top) {
-      top = static_cast<int>(anchor_->bottom) + gap;
+    const auto room_above =
+        static_cast<int>(anchor_->top) - gap - static_cast<int>(work.top);
+    const auto room_below =
+        static_cast<int>(work.bottom) - static_cast<int>(anchor_->bottom) - gap;
+    if (wanted_height <= room_above || room_above >= room_below) {
+      const auto height =
+          std::max(minimum_height, std::min(wanted_height, room_above));
+      const auto top = static_cast<int>(anchor_->top) - gap - height;
+      bounds = RECT{left, top, left + width, top + height};
+    } else {
+      const auto height =
+          std::max(minimum_height, std::min(wanted_height, room_below));
+      const auto top = static_cast<int>(anchor_->bottom) + gap;
+      bounds = RECT{left, top, left + width, top + height};
     }
-    bounds = RECT{left, top, left + width, top + height};
+  } else {
+    const auto bottom_placement = PlaceAtBottom(metrics_, width, 0);
+    const auto room = static_cast<int>(bottom_placement.bottom) -
+                      static_cast<int>(work.top) -
+                      metrics_.Pixels(kTopMarginDips);
+    const auto height = std::max(minimum_height, std::min(wanted_height, room));
+    bounds = PlaceAtBottom(metrics_, width, height);
   }
+  const auto height = static_cast<int>(bounds.bottom - bounds.top);
   SetWindowPos(window_, HWND_TOPMOST, bounds.left, bounds.top, width, height,
                SWP_NOACTIVATE | SWP_SHOWWINDOW);
 }
@@ -256,8 +276,9 @@ void LiveOverlay::OnTimer(UINT_PTR timer) {
     PlaceNear(std::nullopt);
     return;
   }
-  if (timer == kPulseTimerId && placed_ && final_text_.empty() &&
-      provisional_text_.empty()) {
+  const auto pulsing = timer == kPulseTimerId && final_text_.empty() &&
+                       provisional_text_.empty();
+  if (placed_ && pulsing) {
     InvalidateRect(window_, nullptr, FALSE);
   }
 }

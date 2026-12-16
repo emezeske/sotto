@@ -31,10 +31,13 @@ constexpr UINT kTranscriberReadyMessage = WM_APP + 11;
 constexpr UINT kTranscriptMessage = WM_APP + 12;
 constexpr UINT kPartialTextMessage = WM_APP + 13;
 constexpr UINT kFocusVerdictMessage = WM_APP + 14;
+// WPARAM: whether speech was heard; LPARAM: the utterance id.
+constexpr UINT kSilenceMessage = WM_APP + 15;
+constexpr UINT kEditMessage = WM_APP + 16;
 
 // TextInserter::kRestoreTimerId is 1 on the same window.
-constexpr auto kHotkeyCheckTimerId = UINT_PTR{2};
-constexpr auto kHotkeyCheckIntervalMilliseconds = UINT{250};
+constexpr auto kRecordingCheckTimerId = UINT_PTR{2};
+constexpr auto kRecordingCheckIntervalMilliseconds = UINT{250};
 
 // Carry results from the transcriber thread to the UI thread.
 struct TranscriptMessage {
@@ -85,13 +88,17 @@ UINT taskbar_created_message = 0;
 void HandleTrayMenu() {
   // A copy: the history can change while the menu is open.
   const auto recent = application->history->Recent();
-  const auto choice = application->tray->ShowMenu(recent, StartsAtLogin());
+  const auto choice = application->tray->ShowMenu(
+      recent, StartsAtLogin(), application->controller->Paused());
   switch (choice.kind) {
     case TrayIcon::MenuChoice::Kind::kCopyRecent:
       if (!CopyTextToClipboard(application->window,
                                recent[choice.recent_index])) {
         Log("Tray: copying a recent dictation failed");
       }
+      return;
+    case TrayIcon::MenuChoice::Kind::kTogglePause:
+      application->controller->SetPaused(!application->controller->Paused());
       return;
     case TrayIcon::MenuChoice::Kind::kToggleStartAtLogin:
       static_cast<void>(SetStartsAtLogin(!StartsAtLogin()));
@@ -127,8 +134,11 @@ LRESULT CALLBACK WindowProcedure(HWND window,
     case kHotkeyUpMessage:
       controller.OnHotkeyUp();
       return 0;
-    case kOtherKeyWhileHotkeyHeldMessage:
-      controller.OnOtherKeyWhileHotkeyHeld();
+    case kOtherKeyMessage:
+      controller.OnOtherKey(static_cast<UINT>(w_param));
+      return 0;
+    case kSilenceMessage:
+      controller.OnSilence(static_cast<uint64_t>(l_param), w_param != 0);
       return 0;
     case kTranscriberReadyMessage:
       controller.OnTranscriberReady(w_param != 0);
@@ -147,6 +157,13 @@ LRESULT CALLBACK WindowProcedure(HWND window,
     case kFocusVerdictMessage:
       controller.OnFocusVerdict();
       return 0;
+    case kEditMessage: {
+      const auto edit = TakePosted<EditEntry>(l_param);
+      Log("Watched the paste for {:.1f} s: {} ({})", edit->watched_seconds,
+          edit->changed ? "edited" : "unchanged", edit->end_reason);
+      application->history->RecordEdit(*edit);
+      return 0;
+    }
     case kTrayMessage:
       if (LOWORD(l_param) == WM_LBUTTONUP || LOWORD(l_param) == WM_RBUTTONUP ||
           LOWORD(l_param) == WM_CONTEXTMENU) {
@@ -156,8 +173,8 @@ LRESULT CALLBACK WindowProcedure(HWND window,
     case WM_TIMER:
       if (w_param == TextInserter::kRestoreTimerId) {
         application->inserter->RestoreClipboard();
-      } else if (w_param == kHotkeyCheckTimerId) {
-        controller.CheckHotkeyStillHeld();
+      } else if (w_param == kRecordingCheckTimerId) {
+        controller.CheckRecording();
       }
       return 0;
     case WM_DESTROY:
@@ -249,6 +266,11 @@ int Run(HINSTANCE instance, bool debug_console) {
                 PostOwned(window, kTranscriptMessage,
                           std::make_unique<TranscriptMessage>(TranscriptMessage{
                               utterance_id, std::move(result)}));
+              },
+          .on_silence =
+              [window](uint64_t utterance_id, bool heard_speech) {
+                PostMessageW(window, kSilenceMessage, heard_speech ? 1 : 0,
+                             static_cast<LPARAM>(utterance_id));
               }});
   auto& transcriber = *app.transcriber;
   app.capture = std::make_unique<AudioCapture>(
@@ -258,7 +280,11 @@ int Run(HINSTANCE instance, bool debug_console) {
   app.overlay = std::make_unique<LiveOverlay>(instance, window);
   app.unpasted = std::make_unique<UnpastedTextWindow>(instance, window);
   app.focus = std::make_unique<FocusInspector>(
-      [window] { PostMessageW(window, kFocusVerdictMessage, 0, 0); });
+      [window] { PostMessageW(window, kFocusVerdictMessage, 0, 0); },
+      [window](EditEntry edit) {
+        PostOwned(window, kEditMessage,
+                  std::make_unique<EditEntry>(std::move(edit)));
+      });
   app.controller = std::make_unique<Controller>(
       app.config, ControllerParts{.capture = *app.capture,
                                   .transcriber = *app.transcriber,
@@ -269,7 +295,7 @@ int Run(HINSTANCE instance, bool debug_console) {
                                   .unpasted = *app.unpasted,
                                   .focus = *app.focus});
 
-  SetTimer(window, kHotkeyCheckTimerId, kHotkeyCheckIntervalMilliseconds,
+  SetTimer(window, kRecordingCheckTimerId, kRecordingCheckIntervalMilliseconds,
            nullptr);
   if (!InstallKeyboardHook(window, app.config.hotkey_virtual_key)) {
     Log("Installing the keyboard hook failed (error {})", GetLastError());
@@ -293,6 +319,10 @@ int Run(HINSTANCE instance, bool debug_console) {
   app.unpasted.reset();
   app.inserter.reset();
   app.tray.reset();
+  // Writes what is still queued before "Stopped" and before the
+  // single-instance mutex is released, so a new Sotto never appends to the
+  // history files alongside this one.
+  app.history.reset();
   application = nullptr;
   Log("Stopped");
   if (SUCCEEDED(com_result)) {

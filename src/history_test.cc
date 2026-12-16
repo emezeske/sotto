@@ -3,6 +3,7 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -68,33 +69,50 @@ TEST(HistoryTest, RecordWritesAudioAndOneLine) {
   const auto directory = testing::ScopedTempDirectory{};
   auto history = History{directory.path()};
   const auto audio = std::vector<float>(1600, 0.25F);
-  history.Record({.app = "Code",
-                  .text = "say \"hi\"",
-                  .audio = &audio,
-                  .pasted = true,
-                  .segment_count = 1,
-                  .hold_milliseconds = 900,
-                  .finish_milliseconds = 80,
-                  .release_to_insert_milliseconds = 95});
+  const auto id = history.Record({.app = "Code",
+                                  .text = "say \"hi\"",
+                                  .audio = &audio,
+                                  .pasted = true,
+                                  .segment_count = 1,
+                                  .hold_milliseconds = 900,
+                                  .finish_milliseconds = 80,
+                                  .release_to_insert_milliseconds = 95});
+  ASSERT_TRUE(history.Flush(std::chrono::seconds{10}));
 
   auto stream = std::ifstream{directory.path() / "history.jsonl"};
   auto line = std::string{};
   ASSERT_TRUE(std::getline(stream, line));
+  EXPECT_THAT(line, HasSubstr(std::format(R"("id":"{}")", id)));
   EXPECT_THAT(line, HasSubstr(R"("app":"Code")"));
   EXPECT_THAT(line, HasSubstr(R"("text":"say \"hi\"")"));
-  EXPECT_THAT(line, HasSubstr(R"("pasted":true)"));
+  EXPECT_THAT(line, HasSubstr(R"("pasted":true,"pressedEnter":false)"));
   EXPECT_THAT(line, HasSubstr(R"("durationSeconds":0.100)"));
   EXPECT_THAT(line, HasSubstr(R"("releaseToInsertMs":95.0)"));
   auto extra = std::string{};
   EXPECT_FALSE(std::getline(stream, extra));
 
-  auto wav_count = 0;
-  for (const auto& entry :
-       std::filesystem::directory_iterator{directory.path() / "audio"}) {
-    EXPECT_EQ(entry.path().extension(), ".wav");
-    ++wav_count;
+  const auto audio_file = directory.path() / "audio" / (id + ".opus");
+  EXPECT_TRUE(std::filesystem::exists(audio_file));
+  EXPECT_THAT(line, HasSubstr(std::format(R"("audio":"audio/{}.opus")", id)));
+}
+
+TEST(HistoryTest, RecordEditAppendsToEdits) {
+  const auto directory = testing::ScopedTempDirectory{};
+  {
+    auto history = History{directory.path()};
+    history.RecordEdit({.id = "20261215T120000.000Z",
+                        .edited_text = "fixed text",
+                        .changed = true,
+                        .end_reason = "emptied",
+                        .watched_seconds = 3.5});
   }
-  EXPECT_EQ(wav_count, 1);
+  // The destructor wrote it.
+  auto stream = std::ifstream{directory.path() / "edits.jsonl"};
+  auto line = std::string{};
+  ASSERT_TRUE(std::getline(stream, line));
+  EXPECT_EQ(line,
+            R"({"id":"20261215T120000.000Z","editedText":"fixed text",)"
+            R"("changed":true,"endReason":"emptied","watchedSeconds":3.5})");
 }
 
 }  // namespace

@@ -36,8 +36,8 @@ README.md first.
 2. **Check every claim.** Each comment, commit message and doc statement: is
    it true, are its numbers measured, does the code do what it says?
 3. **Check the code makes sense.**
-   - Threads: Sotto has five (UI, audio capture, transcriber, preview,
-     focus). Which one runs each changed line, and does it keep that
+   - Threads: Sotto has six (UI, audio capture, transcriber, preview,
+     focus, history). Which one runs each changed line, and does it keep that
      thread's rules? Data shared across threads is locked or atomic;
      callbacks into another thread post rather than call.
    - Lifetime and teardown: thread members declared after what they touch;

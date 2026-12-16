@@ -9,9 +9,11 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <format>
 #include <string_view>
 
+#include "edit_tracker.h"
 #include "log.h"
 #include "text_encoding.h"
 
@@ -29,6 +31,64 @@ constexpr auto kTransactionTimeoutMilliseconds = DWORD{500};
 // this answers without asking.
 constexpr auto kShellWindowClasses = std::array<std::wstring_view, 4>{
     L"Progman", L"WorkerW", L"Shell_TrayWnd", L"Shell_SecondaryTrayWnd"};
+
+using Clock = std::chrono::steady_clock;
+// A text box is read this often while watched. A fix followed at once by
+// Enter (which clears a chat box) is lost if it lands between two readings,
+// so this stays short; a reading costs a few milliseconds.
+constexpr auto kWatchInterval = std::chrono::milliseconds{300};
+// The first reading waits for the paste to land in the target app.
+constexpr auto kFirstReadingDelay = std::chrono::milliseconds{400};
+// How long the paste may take to appear before the watch gives up.
+constexpr auto kPasteAppearsWithin = std::chrono::seconds{2};
+constexpr auto kWatchLimit = std::chrono::seconds{60};
+// Reading more of a large document would be slow and is never needed.
+constexpr auto kMaximumTextCharacters = 20000;
+
+// One pasted dictation being followed.
+struct ActiveWatch {
+  std::string history_id;
+  std::wstring pasted;
+  ComPtr<IUIAutomationElement> element;
+  EditTracker tracker;
+  bool found = false;
+  std::wstring latest;
+  Clock::time_point started;
+  Clock::time_point next_reading;
+};
+
+// The element's whole text, through its value or its text pattern; nothing
+// if it has neither or reading failed.
+std::optional<std::wstring> ReadText(IUIAutomationElement* element) {
+  auto value = VARIANT{};
+  if (SUCCEEDED(
+          element->GetCurrentPropertyValue(UIA_ValueValuePropertyId, &value)) &&
+      value.vt == VT_BSTR && value.bstrVal != nullptr) {
+    const auto length = SysStringLen(value.bstrVal);
+    auto text = std::wstring{value.bstrVal, length};
+    VariantClear(&value);
+    // A huge document is not reread every 300 ms; the watch ends instead.
+    if (length > static_cast<UINT>(kMaximumTextCharacters)) {
+      return std::nullopt;
+    }
+    return text;
+  }
+  VariantClear(&value);
+  auto pattern = ComPtr<IUIAutomationTextPattern>{};
+  auto document = ComPtr<IUIAutomationTextRange>{};
+  BSTR text = nullptr;
+  if (FAILED(element->GetCurrentPatternAs(UIA_TextPatternId,
+                                          IID_PPV_ARGS(&pattern))) ||
+      pattern == nullptr || FAILED(pattern->get_DocumentRange(&document)) ||
+      document == nullptr ||
+      FAILED(document->GetText(kMaximumTextCharacters, &text)) ||
+      text == nullptr) {
+    return std::nullopt;
+  }
+  auto result = std::wstring{text, SysStringLen(text)};
+  SysFreeString(text);
+  return result;
+}
 
 bool BooleanProperty(IUIAutomationElement* element, PROPERTYID property) {
   auto value = VARIANT{};
@@ -191,8 +251,11 @@ FocusVerdict InspectFocus(IUIAutomation* automation) {
 
 }  // namespace
 
-FocusInspector::FocusInspector(std::function<void()> on_verdict)
-    : on_verdict_(std::move(on_verdict)), thread_([this] { Run(); }) {}
+FocusInspector::FocusInspector(std::function<void()> on_verdict,
+                               std::function<void(EditEntry)> on_edit)
+    : on_verdict_(std::move(on_verdict)),
+      on_edit_(std::move(on_edit)),
+      thread_([this] { Run(); }) {}
 
 FocusInspector::~FocusInspector() {
   {
@@ -207,6 +270,14 @@ void FocusInspector::Inspect() {
   {
     const auto lock = std::scoped_lock{mutex_};
     ++requested_;
+  }
+  wake_.notify_one();
+}
+
+void FocusInspector::Watch(std::string history_id, std::string pasted_text) {
+  {
+    const auto lock = std::scoped_lock{mutex_};
+    watch_request_.emplace(std::move(history_id), std::move(pasted_text));
   }
   wake_.notify_one();
 }
@@ -238,17 +309,99 @@ void FocusInspector::Run() {
         kTransactionTimeoutMilliseconds);
   }
 
+  auto watch = std::optional<ActiveWatch>{};
+  const auto end_watch = [&watch, this](std::string_view reason) {
+    const auto watched_seconds =
+        std::chrono::duration<double>(Clock::now() - watch->started).count();
+    const auto pasted = Narrow(watch->pasted);
+    const auto edited = watch->found ? Narrow(watch->latest) : std::string{};
+    on_edit_({.id = watch->history_id,
+              .edited_text = edited,
+              .changed = watch->found && edited != pasted,
+              .end_reason = watch->found ? std::string{reason}
+                                         : std::string{"paste not found"},
+              .watched_seconds = watched_seconds});
+    watch.reset();
+  };
+
   for (;;) {
+    auto inspect = false;
     auto request = uint64_t{0};
+    auto new_watch = std::optional<std::pair<std::string, std::string>>{};
     {
       auto lock = std::unique_lock{mutex_};
-      wake_.wait(lock,
-                 [this] { return stopping_ || requested_ != completed_; });
+      const auto ready = [this] {
+        return stopping_ || requested_ != completed_ ||
+               watch_request_.has_value();
+      };
+      if (watch.has_value()) {
+        wake_.wait_until(lock, watch->next_reading, ready);
+      } else {
+        wake_.wait(lock, ready);
+      }
       if (stopping_) {
         break;
       }
+      inspect = requested_ != completed_;
       request = requested_;
+      new_watch = std::exchange(watch_request_, std::nullopt);
     }
+
+    // A key-down inspection means the next dictation: the user is done
+    // with the last one.
+    if ((inspect || new_watch.has_value()) && watch.has_value()) {
+      end_watch("next dictation");
+    }
+    if (new_watch.has_value() && automation != nullptr) {
+      auto element = ComPtr<IUIAutomationElement>{};
+      if (SUCCEEDED(automation->GetFocusedElement(&element)) &&
+          element != nullptr &&
+          !BooleanProperty(element.Get(), UIA_IsPasswordPropertyId)) {
+        const auto now = Clock::now();
+        watch = ActiveWatch{.history_id = std::move(new_watch->first),
+                            .pasted = Widen(new_watch->second),
+                            .element = element,
+                            .started = now,
+                            .next_reading = now + kFirstReadingDelay};
+      }
+    }
+    if (watch.has_value() && !inspect && Clock::now() >= watch->next_reading) {
+      const auto now = Clock::now();
+      watch->next_reading = now + kWatchInterval;
+      auto focused = ComPtr<IUIAutomationElement>{};
+      auto same = BOOL{FALSE};
+      const auto reading = ReadText(watch->element.Get());
+      if (now - watch->started > kWatchLimit) {
+        end_watch("timeout");
+      } else if (FAILED(automation->GetFocusedElement(&focused)) ||
+                 focused == nullptr ||
+                 FAILED(automation->CompareElements(
+                     focused.Get(), watch->element.Get(), &same)) ||
+                 same == FALSE) {
+        end_watch("focus moved");
+      } else if (!reading.has_value()) {
+        end_watch("text lost");
+      } else if (!watch->found) {
+        watch->found = watch->tracker.Start(*reading, watch->pasted);
+        if (watch->found) {
+          watch->latest = watch->pasted;
+        } else if (now - watch->started > kPasteAppearsWithin) {
+          end_watch("paste not found");
+        }
+      } else if (const auto found = watch->tracker.Find(*reading)) {
+        watch->latest = *found;
+      } else {
+        // A cleared box is a message sent, with the last reading as the
+        // final text; anything else lost the anchors.
+        end_watch(reading->find_first_not_of(L" \t\r\n") == std::wstring::npos
+                      ? "emptied"
+                      : "anchors lost");
+      }
+    }
+    if (!inspect) {
+      continue;
+    }
+
     auto verdict = automation != nullptr
                        ? InspectFocus(automation.Get())
                        : FocusVerdict{FocusKind::kUnknown, "no UI Automation"};
@@ -267,6 +420,9 @@ void FocusInspector::Run() {
     }
   }
 
+  // A watch still running at exit is dropped unrecorded; its element is
+  // released here, while COM is still initialized.
+  watch.reset();
   automation_with_timeouts.Reset();
   automation.Reset();
   if (SUCCEEDED(com_result)) {

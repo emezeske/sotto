@@ -13,11 +13,19 @@ namespace sotto {
 // latest dictations to copy. UI thread only.
 class TrayIcon {
  public:
-  enum class State { kLoading, kIdle, kRecording, kTranscribing, kFailed };
+  enum class State {
+    kLoading,
+    kIdle,
+    kRecording,
+    kTranscribing,
+    kFailed,
+    kPaused
+  };
   struct MenuChoice {
     enum class Kind {
       kNone,
       kCopyRecent,
+      kTogglePause,
       kToggleStartAtLogin,
       kOpenDataFolder,
       kQuit
@@ -39,13 +47,14 @@ class TrayIcon {
   // Also called on the "TaskbarCreated" message: Explorer restarted and
   // forgot the icon.
   void Add();
-  // Lists the recent texts, newest first, above the app's own commands;
-  // starts_at_login checks the "Start at login" item.
+  // Lists the recent texts, newest first, above the app's own commands,
+  // whose checkboxes show paused and starts_at_login.
   MenuChoice ShowMenu(const std::deque<std::string>& recent,
-                      bool starts_at_login);
+                      bool starts_at_login,
+                      bool paused);
 
  private:
-  static constexpr auto kStateCount = 5;
+  static constexpr auto kStateCount = 6;
 
   void Update(DWORD message);
 
