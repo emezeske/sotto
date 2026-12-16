@@ -79,7 +79,7 @@ std::unique_ptr<SpeechModels> SpeechModels::Load(const Config& config) {
       config.vad_minimum_silence_seconds;
   vad_config.silero_vad.min_speech_duration = 0.25F;
   vad_config.silero_vad.window_size = kVadWindowSamples;
-  vad_config.silero_vad.max_speech_duration = 20.0F;
+  vad_config.silero_vad.max_speech_duration = config.vad_maximum_speech_seconds;
   vad_config.sample_rate = kSampleRate;
   vad_config.num_threads = 1;
   vad_config.provider = "cpu";

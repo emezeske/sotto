@@ -83,7 +83,9 @@ own text too, as `asrText`.
 One process, six threads:
 
 - **UI thread**: the low-level keyboard hook, the tray icon, the state
-  machine (`controller.cc`), the overlay and pasting.
+  machine (`controller.cc`), the overlay and pasting. Windows silently
+  removes a hook it judges slow, so raw keyboard input is watched too: key
+  presses the hook stops seeing get it reinstalled, with a line in the log.
 - **Focus thread**: at key-down, finds the caret through the Win32 caret or
   UI Automation, to place the overlay; at key-up, asks whether the focused
   element takes text, alongside the last decode so it costs no latency (a
@@ -95,9 +97,10 @@ One process, six threads:
   being spoken for the overlay, so the transcriber never waits for it.
 - **Audio thread**: WASAPI capture at 16 kHz mono. The microphone stays open
   so the 300 ms before the key press is kept, and no time goes on opening the
-  device.
-- **Transcriber thread**: Silero VAD cuts the audio at each pause, and each
-  segment is decoded as soon as it closes. When the key is released only the
+  device. When the default microphone changes, capture moves to it at once.
+- **Transcriber thread**: Silero VAD cuts the audio at each pause, or at
+  the next brief dip once a phrase passes 6 s, and each segment is decoded
+  as soon as it closes. When the key is released only the
   last segment is left, which takes about 90 ms on the CPU (median, against
   Wispr Flow's 520 ms end to end on the same clips).
 

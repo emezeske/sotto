@@ -54,6 +54,14 @@ struct Config {
   // Measured on Wispr Flow recordings: accuracy is flat from 0.4 s down to
   // 0.25 s and worsens below, while shorter pauses close phrases sooner.
   float vad_minimum_silence_seconds = 0.25F;
+  // A phrase longer than this ends at the next brief dip in speech (0.1 s
+  // below a 0.9 speech probability, sherpa-onnx's rule) rather than waiting
+  // for a real pause. What is still undecoded at key-up is at most one
+  // phrase, so this bounds the wait for the text. Measured on Wispr Flow
+  // recordings of 12 s or more: 6 s against 20 s brought the median from
+  // 243 to 290 ms down to 125 to 133 ms (the slowest from about 500 to
+  // 290 ms), with no loss of accuracy, even on speech with no pauses.
+  float vad_maximum_speech_seconds = 6.0F;
   // Audio kept on each side of a VAD segment, so word onsets and tails are
   // not clipped.
   int segment_padding_milliseconds = 150;

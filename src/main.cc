@@ -137,6 +137,10 @@ LRESULT CALLBACK WindowProcedure(HWND window,
     case kOtherKeyMessage:
       controller.OnOtherKey(static_cast<UINT>(w_param));
       return 0;
+    case WM_INPUT:
+      OnRawInput(l_param);
+      // Lets Windows free the input.
+      return DefWindowProcW(window, message, w_param, l_param);
     case kSilenceMessage:
       controller.OnSilence(static_cast<uint64_t>(l_param), w_param != 0);
       return 0;
@@ -306,6 +310,7 @@ int Run(HINSTANCE instance, bool debug_console) {
     Log("Installing the keyboard hook failed (error {})", GetLastError());
     app.controller->Fail();
   }
+  WatchForRemovedHook(window);
 
   auto message = MSG{};
   while (GetMessageW(&message, nullptr, 0, 0) > 0) {

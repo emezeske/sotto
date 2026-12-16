@@ -6,20 +6,8 @@ history.
 
 ## Usability
 
-- **Cut long phrases shorter.** What is decoded at key-up is the phrase
-  still being spoken, which the VAD lets run to 20 s; with 8 threads a 12 s+
-  phrase takes a median of 250 to 350 ms (about 550 ms at worst). Cutting
-  phrases at their quietest moment once they pass about 8 s should bring
-  that near the 5 to 12 s figure, about 175 ms; measure accuracy on the
-  Wispr recordings first, since a cut can split a word. Sotto stays on the
-  CPU: the GPU (fp32, with `cudnn_conv1d_pad_to_nc1d=1`) was faster but
-  held 7.4 GB of GPU memory.
 - **Pause the preview at key-up**, if it turns out to compete with the final
   decode for cores.
-- **Follow a change of default microphone** (IMMNotificationClient), instead
-  of capturing from the old device until it fails.
-- **Notice a removed keyboard hook.** Windows removes it silently after a
-  timeout; Sotto then goes deaf with no sign.
 - **Hotword biasing** toward `dictionary.txt` terms, for mishearings that are
   real words ("juice" for JUCE). Needs `modified_beam_search`; measure the
   latency cost.

@@ -63,6 +63,11 @@ def main() -> None:
     help="seconds of silence that end a segment, instead of the default",
   )
   parser.add_argument(
+    "--vad-max-speech",
+    type=float,
+    help="seconds after which a phrase ends at the next dip in speech",
+  )
+  parser.add_argument(
     "--no-dictionary",
     action="store_true",
     help="leave out dictionary.txt's replacements",
@@ -73,6 +78,8 @@ def main() -> None:
     if arguments.vad_min_silence is not None
     else []
   )
+  if arguments.vad_max_speech is not None:
+    transcriber_options += ["--vad-max-speech", str(arguments.vad_max_speech)]
   if arguments.no_dictionary:
     transcriber_options.append("--no-dictionary")
 

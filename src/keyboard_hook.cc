@@ -2,6 +2,8 @@
 
 #include <bitset>
 
+#include "log.h"
+
 namespace sotto {
 
 namespace {
@@ -15,6 +17,18 @@ bool hotkey_held = false;
 bool watching_all_keys = false;
 // Keys whose key-down was swallowed, so that their key-up is too.
 std::bitset<256> swallowed;
+// Every event the hook has been called with, injected ones included.
+uint64_t events_seen_by_hook = 0;
+HookWatchdog watchdog;
+
+LRESULT CALLBACK LowLevelKeyboardProcedure(int code,
+                                           WPARAM w_param,
+                                           LPARAM l_param);
+
+HHOOK SetHook() {
+  return SetWindowsHookExW(WH_KEYBOARD_LL, LowLevelKeyboardProcedure,
+                           GetModuleHandleW(nullptr), 0);
+}
 
 // Whether the event is kept from the focused app.
 bool HandleKeyEvent(WPARAM message, const KBDLLHOOKSTRUCT& event) {
@@ -59,6 +73,7 @@ LRESULT CALLBACK LowLevelKeyboardProcedure(int code,
                                            WPARAM w_param,
                                            LPARAM l_param) {
   if (code == HC_ACTION) {
+    ++events_seen_by_hook;
     // A low-level keyboard hook receives its event as a pointer in LPARAM.
     // NOLINTNEXTLINE(performance-no-int-to-ptr)
     const auto& event = *reinterpret_cast<const KBDLLHOOKSTRUCT*>(l_param);
@@ -74,9 +89,69 @@ LRESULT CALLBACK LowLevelKeyboardProcedure(int code,
 bool InstallKeyboardHook(HWND target, UINT hotkey_virtual_key) {
   hook_target = target;
   hotkey = hotkey_virtual_key;
-  hook = SetWindowsHookExW(WH_KEYBOARD_LL, LowLevelKeyboardProcedure,
-                           GetModuleHandleW(nullptr), 0);
+  hook = SetHook();
   return hook != nullptr;
+}
+
+void WatchForRemovedHook(HWND window) {
+  // Generic desktop page, keyboard usage; delivered even when Sotto's window
+  // is not in the foreground, which it never is.
+  const auto device = RAWINPUTDEVICE{.usUsagePage = 0x01,
+                                     .usUsage = 0x06,
+                                     .dwFlags = RIDEV_INPUTSINK,
+                                     .hwndTarget = window};
+  if (RegisterRawInputDevices(&device, 1, sizeof(device)) == FALSE) {
+    Log("Watching for a removed keyboard hook failed (error {})",
+        GetLastError());
+  }
+}
+
+void OnRawInput(LPARAM raw_input) {
+  auto input = RAWINPUT{};
+  auto size = UINT{sizeof(input)};
+  // WM_INPUT carries its input handle in LPARAM.
+  // NOLINTNEXTLINE(performance-no-int-to-ptr)
+  const auto handle = reinterpret_cast<HRAWINPUT>(raw_input);
+  const auto copied =
+      GetRawInputData(handle, RID_INPUT, &input, &size, sizeof(RAWINPUTHEADER));
+  if (copied == static_cast<UINT>(-1) ||
+      input.header.dwType != RIM_TYPEKEYBOARD ||
+      (input.data.keyboard.Flags & RI_KEY_BREAK) != 0) {
+    return;
+  }
+  if (!watchdog.HookMissed(events_seen_by_hook)) {
+    return;
+  }
+  // Key-ups that arrived while the hook was gone are not coming again.
+  swallowed.reset();
+  // The old handle is invalid if Windows removed it; unhooking it then
+  // fails, harmlessly.
+  if (hook != nullptr) {
+    UnhookWindowsHookEx(hook);
+  }
+  hook = SetHook();
+  if (hook == nullptr) {
+    Log("The keyboard hook stopped receiving keys, and reinstalling it "
+        "failed (error {})",
+        GetLastError());
+    return;
+  }
+  Log("The keyboard hook stopped receiving keys (Windows removes a hook it "
+      "judges slow); reinstalled it");
+}
+
+bool HookWatchdog::HookMissed(uint64_t hook_event_count) {
+  if (hook_event_count != last_hook_event_count_) {
+    last_hook_event_count_ = hook_event_count;
+    misses_ = 0;
+    return false;
+  }
+  ++misses_;
+  if (misses_ < kMissesBeforeReinstall) {
+    return false;
+  }
+  misses_ = 0;
+  return true;
 }
 
 void ForgetHotkeyHeld() { hotkey_held = false; }

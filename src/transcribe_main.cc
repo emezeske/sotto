@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cwchar>
 #include <filesystem>
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -13,8 +14,19 @@
 namespace {
 
 constexpr auto kUsage =
-    "usage: sotto-transcribe [--vad-min-silence SECONDS] [--no-dictionary] "
-    "[--threads N] <file.wav>...\n";
+    "usage: sotto-transcribe [--vad-min-silence SECONDS] "
+    "[--vad-max-speech SECONDS] [--no-dictionary] [--threads N] "
+    "<file.wav>...\n";
+
+// A whole positive number of seconds, or nothing if the text is not one.
+std::optional<float> PositiveSeconds(const wchar_t* text) {
+  wchar_t* end = nullptr;
+  const auto seconds = std::wcstof(text, &end);
+  if (end == text || *end != L'\0' || !(seconds > 0.0F)) {
+    return std::nullopt;
+  }
+  return seconds;
+}
 
 }  // namespace
 
@@ -26,15 +38,18 @@ int wmain(int argument_count, wchar_t** arguments) {
   auto files = std::vector<std::filesystem::path>{};
   for (auto index = 1; index < argument_count; ++index) {
     const auto argument = std::wstring_view{arguments[index]};
-    if (argument == L"--vad-min-silence" && index + 1 < argument_count) {
-      const auto* value = arguments[++index];
-      wchar_t* end = nullptr;
-      config.vad_minimum_silence_seconds = std::wcstof(value, &end);
-      if (end == value || *end != L'\0' ||
-          !(config.vad_minimum_silence_seconds > 0.0F)) {
+    const auto is_seconds_option =
+        argument == L"--vad-min-silence" || argument == L"--vad-max-speech";
+    if (is_seconds_option && index + 1 < argument_count) {
+      const auto seconds = PositiveSeconds(arguments[++index]);
+      if (!seconds.has_value()) {
         fputs(kUsage, stderr);
         return 2;
       }
+      auto& setting = argument == L"--vad-min-silence"
+                          ? config.vad_minimum_silence_seconds
+                          : config.vad_maximum_speech_seconds;
+      setting = *seconds;
       continue;
     }
     if (argument == L"--threads" && index + 1 < argument_count) {

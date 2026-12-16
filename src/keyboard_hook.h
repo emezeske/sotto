@@ -2,6 +2,8 @@
 
 #include <windows.h>
 
+#include <cstdint>
+
 namespace sotto {
 
 // Posted to the target window. The hook swallows no key, except Enter and Esc
@@ -26,5 +28,30 @@ void ForgetHotkeyHeld();
 // hands-free dictation they are Sotto's commands. Call from the hook's own
 // thread.
 void WatchAllKeys(bool watch);
+
+// Windows silently removes a low-level hook it judges too slow, and nothing
+// tells the program: Sotto would stop hearing the hotkey. Raw keyboard input
+// is delivered whatever the hooks do, so key presses that raw input reports
+// and the hook never sees mean the hook is gone. Registers the window for
+// raw keyboard input, which arrives as WM_INPUT.
+void WatchForRemovedHook(HWND window);
+// Call for each WM_INPUT, from the hook's own thread. Reinstalls the hook,
+// and logs it, once it has missed kMissesBeforeReinstall key presses in a
+// row.
+void OnRawInput(LPARAM raw_input);
+
+// The decision OnRawInput makes, apart from Windows for testing.
+class HookWatchdog {
+ public:
+  static constexpr int kMissesBeforeReinstall = 5;
+
+  // For each key-down raw input reports, with the number of events the hook
+  // has seen so far. True when the hook should be reinstalled.
+  bool HookMissed(uint64_t hook_event_count);
+
+ private:
+  uint64_t last_hook_event_count_ = 0;
+  int misses_ = 0;
+};
 
 }  // namespace sotto
