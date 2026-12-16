@@ -1,7 +1,10 @@
 #pragma once
 
+#include <windows.h>
+
 #include <chrono>
 #include <cstdint>
+#include <optional>
 #include <string>
 
 #include "audio_capture.h"
@@ -18,6 +21,8 @@ namespace sotto {
 
 // What the controller drives; each outlives it.
 struct ControllerParts {
+  // Receives kPasteWaitTimerId's WM_TIMER.
+  HWND window;
   AudioCapture& capture;
   Transcriber& transcriber;
   TextInserter& inserter;
@@ -37,6 +42,8 @@ struct ControllerParts {
 // said so far.
 class Controller {
  public:
+  static constexpr UINT_PTR kPasteWaitTimerId = 3;
+
   Controller(const Config& config, ControllerParts parts);
   ~Controller() = default;
 
@@ -65,7 +72,9 @@ class Controller {
   void OnSilence(uint64_t utterance_id, bool heard_speech);
   // The focus inspector finished; its verdict is ready to read.
   void OnFocusVerdict();
-  void OnTranscript(uint64_t utterance_id, const UtteranceResult& result);
+  void OnTranscript(uint64_t utterance_id, UtteranceResult result);
+  // Called on the window's WM_TIMER for kPasteWaitTimerId.
+  void OnPasteWaitTimer();
 
   // Paused, the microphone is released and the hotkey ignored. A dictation
   // being transcribed still finishes.
@@ -89,6 +98,10 @@ class Controller {
   void Finish();
   void Cancel(const char* reason);
   void EnterIdle();
+  // Pastes the waiting result once that is safe, or once waiting longer
+  // would cost more than it saves.
+  void PasteWhenReady();
+  void Paste(const UtteranceResult& result);
 
   const Config& config_;
   ControllerParts parts_;
@@ -109,6 +122,10 @@ class Controller {
   std::string app_;
   Clock::time_point pressed_at_;
   Clock::time_point released_at_;
+  // A transcript held back until the focus check finishes and the user lets
+  // go of Shift, Alt and Win.
+  std::optional<UtteranceResult> waiting_result_;
+  Clock::time_point waiting_since_;
 };
 
 }  // namespace sotto

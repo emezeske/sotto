@@ -1,6 +1,7 @@
 #include "controller.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <utility>
 
@@ -17,12 +18,31 @@ double MillisecondsBetween(std::chrono::steady_clock::time_point from,
   return std::chrono::duration<double, std::milli>(to - from).count();
 }
 
+// How often a held-back paste checks again.
+constexpr auto kPasteWaitIntervalMilliseconds = UINT{15};
+// Long enough for nearly every focus check, short enough not to be felt.
+constexpr auto kFocusWait = std::chrono::milliseconds{200};
+// A modifier held longer than this is held on purpose (the user is typing
+// on), and the paste goes ahead with it.
+constexpr auto kModifierWait = std::chrono::milliseconds{1500};
+
+// Shift, Alt or Win held would turn Ctrl+V into another shortcut
+// (Ctrl+Shift+V is Markdown preview in VS Code) and Enter into Shift+Enter.
+bool PasteChangingModifierHeld() {
+  return std::ranges::any_of(
+      std::array{VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN}, [](int key) {
+        return (static_cast<uint16_t>(GetAsyncKeyState(key)) & 0x8000U) != 0;
+      });
+}
+
 }  // namespace
 
 Controller::Controller(const Config& config, ControllerParts parts)
     : config_(config), parts_(parts) {}
 
 void Controller::Fail() {
+  KillTimer(parts_.window, kPasteWaitTimerId);
+  waiting_result_.reset();
   state_ = State::kFailed;
   parts_.tray.SetState(TrayIcon::State::kFailed);
 }
@@ -79,6 +99,10 @@ void Controller::StartRecording(Clock::time_point pressed_at) {
 }
 
 void Controller::OnFocusVerdict() {
+  if (waiting_result_.has_value()) {
+    PasteWhenReady();
+    return;
+  }
   if (!awaiting_placement_ || state_ != State::kRecording) {
     return;
   }
@@ -225,14 +249,46 @@ void Controller::OnPartialText(uint64_t utterance_id,
   parts_.overlay.SetText(final_text, provisional_text);
 }
 
-void Controller::OnTranscript(uint64_t utterance_id,
-                              const UtteranceResult& result) {
+void Controller::OnTranscript(uint64_t utterance_id, UtteranceResult result) {
   // A result for a cancelled utterance can still arrive; only the current
   // one counts.
   if (state_ != State::kFinalizing || utterance_id != utterance_id_) {
     return;
   }
   parts_.overlay.Hide();
+  waiting_result_ = std::move(result);
+  waiting_since_ = Clock::now();
+  PasteWhenReady();
+}
+
+void Controller::OnPasteWaitTimer() { PasteWhenReady(); }
+
+void Controller::PasteWhenReady() {
+  if (!waiting_result_.has_value()) {
+    KillTimer(parts_.window, kPasteWaitTimerId);
+    return;
+  }
+  const auto waited = Clock::now() - waiting_since_;
+  const auto focus_pending =
+      !parts_.focus.Verdict().has_value() && waited < kFocusWait;
+  const auto modifier_held =
+      PasteChangingModifierHeld() && waited < kModifierWait;
+  if (focus_pending || modifier_held) {
+    SetTimer(parts_.window, kPasteWaitTimerId, kPasteWaitIntervalMilliseconds,
+             nullptr);
+    return;
+  }
+  KillTimer(parts_.window, kPasteWaitTimerId);
+  if (waited > std::chrono::milliseconds{kPasteWaitIntervalMilliseconds}) {
+    Log("Held the paste {:.0f} ms",
+        std::chrono::duration<double, std::milli>(waited).count());
+  }
+  const auto result = std::move(*waiting_result_);
+  waiting_result_.reset();
+  Paste(result);
+}
+
+void Controller::Paste(const UtteranceResult& result) {
   const auto press_enter = std::exchange(press_enter_, false);
   if (result.text.empty()) {
     Log("Heard nothing in {:.1f} s of audio",
@@ -245,8 +301,9 @@ void Controller::OnTranscript(uint64_t utterance_id,
     return;
   }
 
-  // An unfinished check counts as a text input: pasting into the wrong
-  // place is harmless, and waiting for the check would cost latency.
+  // A check still unfinished after kFocusWait counts as a text input:
+  // pasting into the wrong place is harmless, and waiting longer would be
+  // felt.
   const auto focus = parts_.focus.Verdict().value_or(
       FocusVerdict{FocusKind::kUnknown, "still inspecting"});
   auto pasted = false;

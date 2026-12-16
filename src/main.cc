@@ -145,7 +145,8 @@ LRESULT CALLBACK WindowProcedure(HWND window,
       return 0;
     case kTranscriptMessage: {
       const auto transcript = TakePosted<TranscriptMessage>(l_param);
-      controller.OnTranscript(transcript->utterance_id, transcript->result);
+      controller.OnTranscript(transcript->utterance_id,
+                              std::move(transcript->result));
       return 0;
     }
     case kPartialTextMessage: {
@@ -176,6 +177,8 @@ LRESULT CALLBACK WindowProcedure(HWND window,
         application->inserter->RestoreClipboard();
       } else if (w_param == kRecordingCheckTimerId) {
         controller.CheckRecording();
+      } else if (w_param == Controller::kPasteWaitTimerId) {
+        controller.OnPasteWaitTimer();
       }
       return 0;
     case WM_DESTROY:
@@ -287,7 +290,8 @@ int Run(HINSTANCE instance, bool debug_console) {
                   std::make_unique<EditEntry>(std::move(edit)));
       });
   app.controller = std::make_unique<Controller>(
-      app.config, ControllerParts{.capture = *app.capture,
+      app.config, ControllerParts{.window = window,
+                                  .capture = *app.capture,
                                   .transcriber = *app.transcriber,
                                   .inserter = *app.inserter,
                                   .tray = *app.tray,
