@@ -171,3 +171,20 @@ disagreement with Wispr's raw ASR and the decode latency.
 3. Fine-tune a small cleanup model on the Wispr pairs (`asrText` to
    `formattedText`, and to `editedTextUnbounded` where the text was edited
    after pasting).
+
+## Third-party licenses
+
+The only third-party code in this repo is sherpa-onnx's C API header, under
+the Apache License 2.0 ([third_party/sherpa-onnx/LICENSE](third_party/sherpa-onnx/LICENSE)).
+Everything else is downloaded at build time or by `fetch-models.cmake`, and
+comes with its own license:
+
+- [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) prebuilt libraries
+  (Apache 2.0), which include [ONNX Runtime](https://github.com/microsoft/onnxruntime)
+  (MIT).
+- [Opus](https://opus-codec.org/) (BSD 3-clause).
+- [GoogleTest](https://github.com/google/googletest) (BSD 3-clause), for
+  tests only.
+- [NVIDIA Parakeet TDT 0.6B v2](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2)
+  (CC BY 4.0), in sherpa-onnx's int8 ONNX conversion.
+- [Silero VAD](https://github.com/snakers4/silero-vad) (MIT).
