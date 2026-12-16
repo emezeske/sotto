@@ -56,6 +56,10 @@ bool HandleKeyEvent(WPARAM message, const KBDLLHOOKSTRUCT& event) {
     } else if (!is_down && held) {
       held = false;
       PostMessageW(hook_target, kHotkeyUpMessage, which, 0);
+      // A Windows key let go alone opens the Start menu, and holding it
+      // repeats its key-down, so the key-up is held back here and sent
+      // again after a masking key.
+      return which == static_cast<size_t>(Hotkey::kReply);
     }
     return false;
   }

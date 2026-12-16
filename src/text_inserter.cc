@@ -178,12 +178,20 @@ bool TextInserter::Insert(const std::string& utf8_text, bool press_enter) {
   return SendKeys(std::span{paste}.first(press_enter ? 6 : 4));
 }
 
-bool TextInserter::PressMenuMask() {
+bool TextInserter::ReleaseWithoutMenu(WORD virtual_key) {
   // Unassigned in the virtual-key table.
   constexpr auto kUnassignedKey = WORD{0xE8};
-  const auto mask = std::array{KeyEvent(kUnassignedKey, false),
-                               KeyEvent(kUnassignedKey, true)};
-  return SendKeys(mask);
+  auto key_up = KeyEvent(virtual_key, true);
+  // The right-hand and Windows keys are extended keys; without the flag the
+  // key-up can read as the left-hand one.
+  if (virtual_key == VK_RWIN || virtual_key == VK_LWIN ||
+      virtual_key == VK_RMENU || virtual_key == VK_RCONTROL) {
+    key_up.ki.dwFlags |= KEYEVENTF_EXTENDEDKEY;
+  }
+  // One batch, so nothing comes between the mask and the key-up.
+  const auto release = std::array{KeyEvent(kUnassignedKey, false),
+                                  KeyEvent(kUnassignedKey, true), key_up};
+  return SendKeys(release);
 }
 
 bool TextInserter::PressEnter() {

@@ -141,6 +141,13 @@ LRESULT CALLBACK WindowProcedure(HWND window,
       controller.OnHotkeyDown(static_cast<Hotkey>(w_param));
       return 0;
     case kHotkeyUpMessage:
+      // The hook held this key-up back; it is sent whatever state Sotto is
+      // in, paused included, or the key would stay down.
+      if (static_cast<Hotkey>(w_param) == Hotkey::kReply &&
+          !application->inserter->ReleaseWithoutMenu(static_cast<WORD>(
+              application->config.reply_hotkey_virtual_key))) {
+        Log("Releasing the reply hotkey failed; it may read as held");
+      }
       controller.OnHotkeyUp(static_cast<Hotkey>(w_param));
       return 0;
     case kOtherKeyMessage:

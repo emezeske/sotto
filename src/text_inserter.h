@@ -29,10 +29,10 @@ class TextInserter {
   bool Insert(const std::string& utf8_text, bool press_enter);
   // Enter alone, for a send with nothing dictated.
   bool PressEnter();
-  // A key no app acts on. Pressed while the Windows key or Alt is down, it
-  // keeps the Start menu, or the focused app's menu, from opening when that
-  // key is let go alone.
-  bool PressMenuMask();
+  // Releases a Windows or Alt key whose key-up the hook held back, right
+  // after a key no app acts on, so that the Start menu, or the focused app's
+  // menu, does not open as if the key had been pressed alone.
+  bool ReleaseWithoutMenu(WORD virtual_key);
   // Called on the owner's WM_TIMER for kRestoreTimerId.
   void RestoreClipboard();
   [[nodiscard]] bool RestorePending() const { return restore_pending_; }

@@ -8,7 +8,8 @@ namespace sotto {
 
 // Posted to the target window, with the Hotkey as the WPARAM. The hook
 // swallows no key, except Enter and Esc while watching all keys (see
-// WatchAllKeys).
+// WatchAllKeys), and the reply hotkey's key-up, which the target must send
+// again (TextInserter::ReleaseWithoutMenu) so the Start menu stays shut.
 constexpr UINT kHotkeyDownMessage = WM_APP + 1;
 constexpr UINT kHotkeyUpMessage = WM_APP + 2;
 

@@ -68,12 +68,6 @@ void Controller::OnTranscriberReady(bool loaded) {
 }
 
 void Controller::OnHotkeyDown(Hotkey hotkey) {
-  // The Windows key let go alone would open the Start menu (Alt, the focused
-  // app's menu). Sent from here, not the hook, whose callback only posts; a
-  // tap is slower than this.
-  if (hotkey == Hotkey::kReply) {
-    static_cast<void>(parts_.inserter.PressMenuMask());
-  }
   if (paused_) {
     return;
   }

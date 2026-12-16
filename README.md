@@ -63,9 +63,9 @@ start with a blank line, so a reply to several points reads as quote,
 answer, quote, answer; sending the message starts afresh. The selection is
 read through UI Automation, so nothing is copied and nothing happens in a
 terminal with no selection; an app that does not show its selection that way
-gets the dictation alone, and the log says so. Sotto presses an unassigned
-key when the Windows key goes down, so letting it go does not open the Start
-menu.
+gets the dictation alone, and the log says so. When the Windows key is let
+go, Sotto holds its key-up back and sends it again just after an unassigned
+key, so the Start menu does not open, however long the key was held.
 
 While you speak, a strip just above the text cursor (or at the bottom of the
 screen, if the cursor cannot be found) shows the text so far: white for what
