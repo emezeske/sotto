@@ -93,5 +93,48 @@ TEST(EditTrackerTest, MissingPasteCannotBeTracked) {
   EXPECT_FALSE(tracker.Start(L"some other text", L""));
 }
 
+TEST(ClassifyEditTest, TrailingSpaceAloneIsUnchanged) {
+  EXPECT_EQ(ClassifyEdit(L"See you soon. ", L"See you soon."),
+            EditKind::kUnchanged);
+}
+
+TEST(ClassifyEditTest, PunctuationAndCaseAreRestyling) {
+  EXPECT_EQ(ClassifyEdit(L"see you soon.", L"See you soon!"),
+            EditKind::kRestyled);
+}
+
+TEST(ClassifyEditTest, ContinuingAfterTheLastWordIsAdding) {
+  EXPECT_EQ(
+      ClassifyEdit(L"The build failed. ", L"The build failed, what a pain!"),
+      EditKind::kAdded);
+}
+
+TEST(ClassifyEditTest, TypingStraightOntoTheFinalPeriodIsAdding) {
+  EXPECT_EQ(ClassifyEdit(L"Run the tests. ", L"Run the tests.woul"),
+            EditKind::kAdded);
+}
+
+TEST(ClassifyEditTest, TypingBeforeAndAmongTheWordsIsAdding) {
+  EXPECT_EQ(ClassifyEdit(L"open the settings file",
+                         L"please open the UserPresets settings file"),
+            EditKind::kAdded);
+}
+
+TEST(ClassifyEditTest, ReplacingAMisheardWordIsACorrection) {
+  EXPECT_EQ(ClassifyEdit(L"the meating is at noon", L"the meeting is at noon"),
+            EditKind::kCorrected);
+}
+
+TEST(ClassifyEditTest, DeletingAWordIsACorrection) {
+  EXPECT_EQ(ClassifyEdit(L"I think um we should go", L"I think we should go"),
+            EditKind::kCorrected);
+}
+
+TEST(ClassifyEditTest, KeepingFewerThanHalfTheWordsIsARewrite) {
+  EXPECT_EQ(ClassifyEdit(L"let us meet on Tuesday at noon",
+                         L"Queue another message..."),
+            EditKind::kRewritten);
+}
+
 }  // namespace
 }  // namespace sotto

@@ -11,6 +11,8 @@
 #include <thread>
 #include <vector>
 
+#include "edit_tracker.h"
+
 namespace sotto {
 
 struct HistoryEntry {
@@ -34,7 +36,8 @@ struct EditEntry {
   std::string id;
   // The dictated text as the user left it.
   std::string edited_text;
-  bool changed = false;
+  // Nothing when the paste was never found in the text box.
+  std::optional<EditKind> kind;
   // What ended the watch: "next dictation", "emptied", "focus moved",
   // "timeout", "text lost", "anchors lost" or "paste not found".
   std::string end_reason;

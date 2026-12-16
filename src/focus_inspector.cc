@@ -313,11 +313,13 @@ void FocusInspector::Run() {
   const auto end_watch = [&watch, this](std::string_view reason) {
     const auto watched_seconds =
         std::chrono::duration<double>(Clock::now() - watch->started).count();
-    const auto pasted = Narrow(watch->pasted);
     const auto edited = watch->found ? Narrow(watch->latest) : std::string{};
+    const auto kind =
+        watch->found ? std::optional{ClassifyEdit(watch->pasted, watch->latest)}
+                     : std::nullopt;
     on_edit_({.id = watch->history_id,
               .edited_text = edited,
-              .changed = watch->found && edited != pasted,
+              .kind = kind,
               .end_reason = watch->found ? std::string{reason}
                                          : std::string{"paste not found"},
               .watched_seconds = watched_seconds});

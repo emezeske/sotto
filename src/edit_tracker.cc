@@ -16,9 +16,9 @@ bool IsAllSpace(const std::wstring& text) {
                              [](wchar_t c) { return std::iswspace(c) != 0; });
 }
 
-// Lowercase runs of three or more letters or digits.
-std::vector<std::wstring> Words(const std::wstring& text) {
-  constexpr auto kShortestWord = size_t{3};
+// Every lowercase run of letters or digits, so "world.woul" (typing straight
+// after a dictation) is two words and "Hello," matches "hello".
+std::vector<std::wstring> AllWords(const std::wstring& text) {
   auto words = std::vector<std::wstring>{};
   auto word = std::wstring{};
   for (const auto c : text + L' ') {
@@ -26,12 +26,52 @@ std::vector<std::wstring> Words(const std::wstring& text) {
       word += static_cast<wchar_t>(std::towlower(c));
       continue;
     }
-    if (word.size() >= kShortestWord) {
+    if (!word.empty()) {
       words.push_back(word);
     }
     word.clear();
   }
   return words;
+}
+
+size_t LongestCommonSubsequence(const std::vector<std::wstring>& a,
+                                const std::vector<std::wstring>& b) {
+  auto previous = std::vector<size_t>(b.size() + 1);
+  auto current = std::vector<size_t>(b.size() + 1);
+  for (const auto& word : a) {
+    for (auto j = size_t{0}; j < b.size(); ++j) {
+      current[j + 1] = word == b[j] ? previous[j] + 1
+                                    : std::max(previous[j + 1], current[j]);
+    }
+    std::swap(previous, current);
+  }
+  return previous[b.size()];
+}
+
+// Words of three or more characters: distinctive enough to tell the
+// dictation from a placeholder.
+std::vector<std::wstring> LongWords(const std::wstring& text) {
+  constexpr auto kShortestWord = size_t{3};
+  auto words = AllWords(text);
+  std::erase_if(words, [](const std::wstring& word) {
+    return word.size() < kShortestWord;
+  });
+  return words;
+}
+
+std::wstring CollapseSpace(const std::wstring& text) {
+  auto collapsed = std::wstring{};
+  for (const auto c : text) {
+    if (std::iswspace(c) == 0) {
+      collapsed += c;
+    } else if (!collapsed.empty() && collapsed.back() != L' ') {
+      collapsed += L' ';
+    }
+  }
+  if (!collapsed.empty() && collapsed.back() == L' ') {
+    collapsed.pop_back();
+  }
+  return collapsed;
 }
 
 std::wstring TrimSpace(const std::wstring& text) {
@@ -44,6 +84,41 @@ std::wstring TrimSpace(const std::wstring& text) {
 }
 
 }  // namespace
+
+EditKind ClassifyEdit(const std::wstring& pasted, const std::wstring& edited) {
+  if (CollapseSpace(pasted) == CollapseSpace(edited)) {
+    return EditKind::kUnchanged;
+  }
+  const auto pasted_words = AllWords(pasted);
+  const auto edited_words = AllWords(edited);
+  if (pasted_words == edited_words) {
+    return EditKind::kRestyled;
+  }
+  const auto kept = LongestCommonSubsequence(pasted_words, edited_words);
+  if (kept == pasted_words.size()) {
+    return EditKind::kAdded;
+  }
+  if (kept * 2 >= pasted_words.size()) {
+    return EditKind::kCorrected;
+  }
+  return EditKind::kRewritten;
+}
+
+std::string_view EditKindName(EditKind kind) {
+  switch (kind) {
+    case EditKind::kUnchanged:
+      return "unchanged";
+    case EditKind::kRestyled:
+      return "restyled";
+    case EditKind::kAdded:
+      return "added";
+    case EditKind::kCorrected:
+      return "corrected";
+    case EditKind::kRewritten:
+      return "rewritten";
+  }
+  return "unknown";
+}
 
 bool EditTracker::Start(const std::wstring& reading,
                         const std::wstring& pasted) {
@@ -68,7 +143,7 @@ bool EditTracker::Start(const std::wstring& reading,
   }
   pasted_words_.clear();
   if (before_.empty() && after_.empty()) {
-    pasted_words_ = Words(pasted);
+    pasted_words_ = LongWords(pasted);
   }
   return true;
 }
@@ -81,7 +156,7 @@ std::optional<std::wstring> EditTracker::Find(
     return std::nullopt;
   }
   if (!pasted_words_.empty()) {
-    const auto reading_words = Words(reading);
+    const auto reading_words = LongWords(reading);
     const auto shares_a_word =
         std::ranges::any_of(reading_words, [this](const std::wstring& word) {
           return std::ranges::find(pasted_words_, word) != pasted_words_.end();

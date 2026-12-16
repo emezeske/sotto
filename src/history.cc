@@ -291,13 +291,15 @@ std::string History::Record(const HistoryEntry& entry) {
 }
 
 void History::RecordEdit(const EditEntry& entry) {
-  Enqueue(
-      {.file = "edits.jsonl",
-       .line = std::format("{{\"id\":{},\"editedText\":{},\"changed\":{},"
-                           "\"endReason\":{},\"watchedSeconds\":{:.1f}}}\n",
-                           JsonString(entry.id), JsonString(entry.edited_text),
-                           entry.changed, JsonString(entry.end_reason),
-                           entry.watched_seconds)});
+  const auto kind = entry.kind.has_value()
+                        ? JsonString(EditKindName(*entry.kind))
+                        : std::string{"null"};
+  Enqueue({.file = "edits.jsonl",
+           .line = std::format(
+               "{{\"id\":{},\"editedText\":{},\"kind\":{},"
+               "\"endReason\":{},\"watchedSeconds\":{:.1f}}}\n",
+               JsonString(entry.id), JsonString(entry.edited_text), kind,
+               JsonString(entry.end_reason), entry.watched_seconds)});
 }
 
 }  // namespace sotto

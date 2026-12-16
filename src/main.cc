@@ -160,7 +160,8 @@ LRESULT CALLBACK WindowProcedure(HWND window,
     case kEditMessage: {
       const auto edit = TakePosted<EditEntry>(l_param);
       Log("Watched the paste for {:.1f} s: {} ({})", edit->watched_seconds,
-          edit->changed ? "edited" : "unchanged", edit->end_reason);
+          edit->kind.has_value() ? EditKindName(*edit->kind) : "not found",
+          edit->end_reason);
       application->history->RecordEdit(*edit);
       return 0;
     }

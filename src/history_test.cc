@@ -102,7 +102,7 @@ TEST(HistoryTest, RecordEditAppendsToEdits) {
     auto history = History{directory.path()};
     history.RecordEdit({.id = "20261215T120000.000Z",
                         .edited_text = "fixed text",
-                        .changed = true,
+                        .kind = EditKind::kCorrected,
                         .end_reason = "emptied",
                         .watched_seconds = 3.5});
   }
@@ -110,9 +110,23 @@ TEST(HistoryTest, RecordEditAppendsToEdits) {
   auto stream = std::ifstream{directory.path() / "edits.jsonl"};
   auto line = std::string{};
   ASSERT_TRUE(std::getline(stream, line));
-  EXPECT_EQ(line,
-            R"({"id":"20261215T120000.000Z","editedText":"fixed text",)"
-            R"("changed":true,"endReason":"emptied","watchedSeconds":3.5})");
+  EXPECT_EQ(
+      line,
+      R"({"id":"20261215T120000.000Z","editedText":"fixed text",)"
+      R"("kind":"corrected","endReason":"emptied","watchedSeconds":3.5})");
+}
+
+TEST(HistoryTest, EditWhosePasteWasNotFoundHasNoKind) {
+  const auto directory = testing::ScopedTempDirectory{};
+  {
+    auto history = History{directory.path()};
+    history.RecordEdit(
+        {.id = "20261215T120000.000Z", .end_reason = "paste not found"});
+  }
+  auto stream = std::ifstream{directory.path() / "edits.jsonl"};
+  auto line = std::string{};
+  ASSERT_TRUE(std::getline(stream, line));
+  EXPECT_THAT(line, HasSubstr(R"("kind":null)"));
 }
 
 }  // namespace

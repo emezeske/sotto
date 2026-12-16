@@ -63,7 +63,11 @@ Everything personal lives in `%LOCALAPPDATA%\Sotto`, never in the repo:
   paste Sotto reads the text box every 300 ms until your next dictation, the
   box empties or loses focus, or a minute passes, and records the dictation
   as you left it. Only that span is kept, never the rest of the box, and
-  password fields are never read.
+  password fields are never read. Each edit's `kind` is `unchanged`,
+  `restyled` (punctuation or capitals), `added` (typing around the
+  dictation, none of its words changed), `corrected` (some words removed or
+  replaced, at least half kept) or `rewritten`; only `corrected` is a sign
+  of a recognition mistake.
 - `wispr\`: everything `scripts/export-wispr-history.py` copies out of Wispr
   Flow (see below).
 

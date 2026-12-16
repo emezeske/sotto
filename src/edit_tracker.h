@@ -2,9 +2,29 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace sotto {
+
+// What the user did to a dictation, judged by its words. Only kCorrected is
+// evidence of a recognition mistake; the rest are kept apart so that typing
+// around a dictation, or a rewrite of it, is never learned from as a fix.
+enum class EditKind {
+  kUnchanged,
+  // Only punctuation, capitalization or whitespace differ.
+  kRestyled,
+  // Words typed before, after or among the dictation's, none of its own
+  // removed or changed: continuing the sentence, not fixing it.
+  kAdded,
+  // Some of the dictation's words removed or changed, at least half kept.
+  kCorrected,
+  // Fewer than half of the dictation's words kept.
+  kRewritten,
+};
+
+EditKind ClassifyEdit(const std::wstring& pasted, const std::wstring& edited);
+std::string_view EditKindName(EditKind kind);
 
 // Follows one pasted dictation through later readings of the text box it was
 // pasted into, to learn what the user changed it to. The dictation is found

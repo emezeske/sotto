@@ -31,8 +31,6 @@ git has the history.
   paste follows the typed key by up to about 100 ms, so Ctrl+V can arrive as
   Ctrl+Shift+V (Markdown preview in the VS Code editor). Wait for modifiers
   to be released before pasting.
-- **Typing after a dictation at the end of a text box counts as editing
-  it**, since nothing marks where the dictation ends.
 - **Very short Opus recordings** (one 20 ms frame) decode to nothing in
   ffmpeg, though valid; real dictations are always long enough.
 
