@@ -1,4 +1,6 @@
 /build/
 /models/
 /tmp/
+# Personal: Sotto reads it from %LOCALAPPDATA%\Sotto.
+/dictionary.txt
 __pycache__/

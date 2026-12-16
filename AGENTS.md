@@ -33,9 +33,9 @@ the design, the threads, and evaluation against Wispr Flow.
   `SHERPA_ONNX_VERSION` in `CMakeLists.txt`; bump them together.
 - **Windows only, no frameworks**: no JUCE, Qt or similar. Win32, WASAPI and
   COM directly.
-- **Dictation data is personal.** The history, the log and the Wispr Flow
-  export live in `%LOCALAPPDATA%\Sotto`, never in the repo, and tests never
-  touch that folder.
+- **Dictation data is personal.** The history, the log, the dictionary and
+  the Wispr Flow export live in `%LOCALAPPDATA%\Sotto`, never in the repo,
+  and tests never touch that folder.
 - **Never weaken production code to make a test pass**; fix the caller.
 - **New behavior needs a new test**; a bug fix needs one that fails before
   the fix. Never `GTEST_SKIP()` or `DISABLED_`: a test whose models are

@@ -31,7 +31,6 @@ std::filesystem::path LocalAppDataDirectory() {
 Config LoadConfig() {
   auto config = Config{};
   config.models_directory = SOTTO_MODELS_DIR;
-  config.dictionary_file = SOTTO_DICTIONARY_FILE;
   auto models_override = std::array<wchar_t, MAX_PATH>{};
   const auto override_length = GetEnvironmentVariableW(
       L"SOTTO_MODELS_DIR", models_override.data(), MAX_PATH);
@@ -39,6 +38,8 @@ Config LoadConfig() {
     config.models_directory = models_override.data();
   }
   config.data_directory = LocalAppDataDirectory() / "Sotto";
+  // Personal, like the rest of the data directory, so never in the repo.
+  config.dictionary_file = config.data_directory / "dictionary.txt";
   auto error = std::error_code{};
   std::filesystem::create_directories(config.data_directory, error);
   if (error) {

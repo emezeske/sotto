@@ -78,16 +78,5 @@ TEST(DictionaryTest, MissingFileGivesNoReplacements) {
   EXPECT_EQ(file.Current().Apply("Parakit"), "Parakit");
 }
 
-// The repo's own dictionary.txt fixes the mishearings measured on Wispr Flow
-// recordings.
-TEST(DictionaryTest, RepositoryDictionaryFixesKnownMishearings) {
-  const auto dictionary = Dictionary::Load(SOTTO_DICTIONARY_FILE);
-  EXPECT_GT(dictionary.TermCount(), 100U);
-  EXPECT_EQ(dictionary.Apply("Parakit and Cilero and Git Hub"),
-            "Parakeet and Silero and GitHub");
-  EXPECT_EQ(dictionary.Apply("add an agents.markdown rule"),
-            "add an AGENTS.md rule");
-}
-
 }  // namespace
 }  // namespace sotto

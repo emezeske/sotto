@@ -16,7 +16,9 @@ struct Config {
   // sherpa-onnx in int8 (encoder, decoder and joiner .int8.onnx, and
   // tokens.txt), such as another Parakeet release or a fine-tune.
   std::filesystem::path asr_model_directory;
-  // The vocabulary and its mishearings; reread when it changes.
+  // The vocabulary and its mishearings, %LOCALAPPDATA%\Sotto\dictionary.txt;
+  // reread when it changes. Without it, Sotto runs without replacements or
+  // hotwords.
   std::filesystem::path dictionary_file;
   // %LOCALAPPDATA%\Sotto: the log and the dictation history.
   std::filesystem::path data_directory;

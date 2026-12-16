@@ -90,7 +90,6 @@ target_include_directories(sotto_core PUBLIC src)
 target_compile_definitions(sotto_core
   PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX
     SOTTO_MODELS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/models"
-    SOTTO_DICTIONARY_FILE="${CMAKE_CURRENT_SOURCE_DIR}/dictionary.txt"
 )
 target_compile_options(sotto_core PUBLIC /W4 /permissive- /utf-8)
 target_link_libraries(sotto_core

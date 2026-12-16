@@ -22,7 +22,7 @@ test that reveals a bug outside the change.
 3. **Dead code**: for every symbol removed, renamed or made unreachable,
    grep for leftovers. Remove unused includes, declarations, branches and
    members. No shims or `// removed` comments.
-4. **Docs**: update README.md, AGENTS.md or dictionary.txt where the change
+4. **Docs**: update README.md or AGENTS.md where the change
    made them wrong. Never add a new `.md` to record the review.
 5. **Format, lint, build, test**:
 

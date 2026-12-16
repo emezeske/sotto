@@ -5,6 +5,18 @@ the text is pasted into the focused app. Speech recognition runs on this
 machine (NVIDIA Parakeet TDT 0.6B v2 through sherpa-onnx), so nothing leaves
 it and there is no network round trip.
 
+## A personal tool
+
+Sotto is me building exactly the dictation tool I want, for my own Windows
+machine, my own voice and my own vocabulary. It is not a product: it makes
+no attempt to work on other setups, and its defaults, dictionary and design
+choices are tuned for one user.
+
+It is here so the code is not lost, and in case it is useful to someone
+building their own. You are welcome to take it and make it yours under the
+MIT license (see [LICENSE](LICENSE)). Pull requests, issues and feature
+requests are not accepted.
+
 ## Build and run
 
 Needs Visual Studio 2026 with the C++ workload, CMake 3.28 or newer, LLVM
@@ -71,6 +83,7 @@ were.
 Everything personal lives in `%LOCALAPPDATA%\Sotto`, never in the repo:
 
 - `sotto.log`: startup and per-dictation timings.
+- `dictionary.txt`: the vocabulary (see below).
 - `history\history.jsonl` and `history\audio\`: every dictation, kept
   forever, with its text and its audio as Opus at 32 kbps (about 14 MB per
   hour of speech).
@@ -86,16 +99,17 @@ Everything personal lives in `%LOCALAPPDATA%\Sotto`, never in the repo:
 - `wispr\`: everything `scripts/export-wispr-history.py` copies out of Wispr
   Flow (see below).
 
-`dictionary.txt` in the repo is the vocabulary Sotto should get right, with
-the ways Parakeet has misheard each term. Those mishearings are replaced in
-everything Sotto shows and pastes (on 150 Wispr recordings, decoded greedily,
-that cuts word disagreement from 3.1% to 2.7%), and the file is reread when it changes, so
-an edit applies to the next dictation. Every term is also a hotword: the
-final decode is a beam search that leans toward the terms, which on 600
-Wispr recordings got terms right 91.6% of the time against 78.2% without,
-for about 25 ms more. Hotwords are read when Sotto starts, so a new term
-reaches them after a restart. The history keeps the recognizer's own text
-too, as `asrText`.
+`%LOCALAPPDATA%\Sotto\dictionary.txt` is the vocabulary Sotto should get
+right (personal, so not in the repo; Sotto runs without one), with the ways
+Parakeet has misheard each term. Those mishearings are replaced in
+everything Sotto shows and pastes (on 150 Wispr recordings, decoded
+greedily, that cuts word disagreement from 3.1% to 2.7%), and the file is
+reread when it changes, so an edit applies to the next dictation. Every term
+is also a hotword: the final decode is a beam search that leans toward the
+terms, which on 600 Wispr recordings got terms right 91.6% of the time
+against 78.2% without, for about 25 ms more. Hotwords are read when Sotto
+starts, so a new term reaches them after a restart. The history keeps the
+recognizer's own text too, as `asrText`.
 
 ## How it works
 

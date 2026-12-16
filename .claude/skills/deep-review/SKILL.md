@@ -65,7 +65,7 @@ README.md first.
    scaffolding, duplication of something that already exists, abstractions
    with one caller.
 8. **Docs** the change made wrong or should have updated (README.md,
-   AGENTS.md, dictionary.txt).
+   AGENTS.md).
 9. **Obvious errors**: typos, copy-paste slips, wrong units, off-by-ones,
    swapped arguments, stale comments.
 
