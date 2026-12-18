@@ -80,15 +80,18 @@ set up the environment.
 
 ## Before calling a change done
 
-Run `/polish`; without Claude Code skills, follow
-`.claude/skills/polish/SKILL.md` by hand.
-
-`/deep-review [commit | a..b] [fresh | here]`
-(`.claude/skills/deep-review/SKILL.md`) is the slower, adversarial review of
-whether a change is right: claims, threads, teardown, tests that prove less
-than they claim, counter cases. It fixes what it finds, then runs `/polish`.
-In the session that wrote the change, it hands the review to a
-fresh-context subagent and then checks that subagent's diff.
+- Run [`/polish`](.claude/skills/polish/SKILL.md) before every commit.
+  If the slash commands are unavailable, follow the skill files by hand.
+- For complex or risky changes, run
+  [`/deep-review`](.claude/skills/deep-review/SKILL.md) first. Examples
+  include threading, native resource lifetimes, keyboard hooks, clipboard
+  handling, personal data, history formats and daemon updates. Skip it for
+  routine changes. Say whether it ran and why in the summary.
+- `/deep-review [commit | a..b] [fresh | here]` checks assumptions, looks
+  for counterexamples and fixes what it finds. If this session wrote the
+  change, delegate the review to a fresh-context subagent and check its
+  diff. The review ends with `/polish`, which counts for that commit if
+  nothing changes afterward.
 
 ## C++ style
 
@@ -147,8 +150,9 @@ from `scripts/script_common.py`.
 
 ## Working with the user
 
-- Commit only when told "commit". "Ship it" and "wrap it up" mean prepare
-  and ask. One approval covers one commit.
+- **Agents may commit and push to GitHub on `main` without asking** from
+  any of the owner's machines. Follow the review rules above. Run
+  `git pull --rebase` before pushing. Never create merge commits or force-push.
 - No `Co-Authored-By` or other AI attribution in commit messages.
 - Never undo a bad edit with `git checkout <file>` or `git reset --hard`
   when the file has uncommitted work; reverse the edit.
