@@ -1,6 +1,7 @@
 use super::{
     Event, Events, TRAY,
     audio::Capture,
+    deck::{Address, Bridge, Deck, Notice, Outcome, Server, Sotto},
     focus::{self, Focus},
     keys::{self, Hook},
     paste::{self, Inserter},
@@ -75,6 +76,8 @@ pub struct Application {
     // Rust drops fields in declaration order. Stop producers first. The
     // transcriber exits on disconnection once capture drops its sender.
     hook: Option<Hook>,
+    server: Server,
+    deck: Bridge,
     capture: Capture,
     transcriber: Transcriber,
     focus: Focus,
@@ -116,6 +119,8 @@ impl Application {
             audio_ready: false,
             closing: false,
             hook: None,
+            server: Server::new(events.clone())?,
+            deck: Bridge::default(),
             capture,
             transcriber,
             focus,
@@ -162,6 +167,8 @@ impl Application {
         }
         // No callbacks can start a new dictation after the hook is gone.
         drop(self.hook.take());
+        self.expire_deliveries(true);
+        drop(self.server);
         drop(self.capture);
         drop(self.transcriber);
         drop(self.focus);
@@ -181,6 +188,8 @@ impl Application {
         if matches!(self.state.phase, Phase::Recording(_)) {
             report(self.command(Command::Cancel));
         }
+        self.deck.cancel();
+        keys::target(None);
         self.waiting = None;
         self.focus.finish();
         self.stop_paste_timer();
@@ -204,7 +213,13 @@ impl Application {
     fn handle(&mut self, event: Event) -> Result<()> {
         match event {
             Event::Close => self.input(Input::Close)?,
-            Event::Key(input) => {
+            Event::Deck(event) => self.deck_event(event)?,
+            Event::Key(input, address) => {
+                if matches!(input, Input::Down(_))
+                    && matches!(self.state.phase, Phase::Idle | Phase::Finalizing)
+                {
+                    self.deck.next = address;
+                }
                 // Release the suppressed key even when paused or loading.
                 if input == Input::Up(Key::Reply) {
                     report(paste::release_without_menu(keys::code(Key::Reply)));
@@ -291,7 +306,84 @@ impl Application {
         Ok(())
     }
 
+    fn deck_event(&mut self, event: Notice) -> Result<()> {
+        let (serial, message) = match event {
+            Notice::Connected(peer) => {
+                self.deck.connected(peer);
+                return Ok(());
+            }
+            Notice::Lost(serial) => {
+                self.deck.lost(serial);
+                return Ok(());
+            }
+            Notice::Message(serial, message) => (serial, message),
+        };
+        let owns = |id| {
+            self.deck
+                .active
+                .as_ref()
+                .is_some_and(|r| r.matches(serial, id))
+        };
+        match message {
+            Deck::Start {
+                window,
+                token,
+                reply,
+            } => {
+                let address = Address { window, token };
+                if self.state.phase != Phase::Idle
+                    || self.state.paused
+                    || self.state.stopping
+                    || !self.audio_ready
+                    || !self.deck.permits(serial, address)
+                    || foreground().0 as isize != window
+                {
+                    self.deck.refuse(serial, token);
+                } else {
+                    self.deck.next = Some(address);
+                    let key = if reply { Key::Reply } else { Key::Dictate };
+                    self.input(Input::Down(key))?;
+                    self.input(Input::Up(key))?;
+                }
+            }
+            Deck::Finish { id } if owns(id) => self.input(Input::Finish)?,
+            Deck::Cancel { id } if owns(id) => self.input(Input::Cancel)?,
+            Deck::Context { id, label, terms } if owns(id) => {
+                if let Some(route) = &mut self.deck.active
+                    && route.accept(label)
+                {
+                    self.command(Command::Context(id, terms))?;
+                }
+            }
+            Deck::Result { id, outcome } => {
+                if let Some(delivery) = self.deck.receipt(serial, id) {
+                    report(delivery.record(outcome, &mut self.recovery, &mut self.history));
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn preview_deck(&mut self) -> Result<()> {
+        if let Some(route) = &self.deck.active {
+            let hidden = route.label.is_some()
+                && route.connected()
+                && route.address.preview_visible(foreground());
+            self.overlay
+                .deck(hidden, Some(route.label.as_deref().unwrap_or("Deck")))?;
+        }
+        Ok(())
+    }
+
+    fn expire_deliveries(&mut self, closing: bool) {
+        for delivery in self.deck.expired(closing) {
+            report(delivery.record(Outcome::Unknown, &mut self.recovery, &mut self.history));
+        }
+    }
+
     fn timer(&mut self, timer: usize) -> Result<()> {
+        self.expire_deliveries(false);
         match timer {
             paste::RESTORE_TIMER => report(self.inserter.on_timer()),
             WATCHDOG if self.state.phase != Phase::Failed => {
@@ -314,7 +406,10 @@ impl Application {
                 cancel_timer(self.window, STOP);
                 self.input(Input::Close)?;
             }
-            PREVIEW => report(self.overlay.tick()),
+            PREVIEW => {
+                report(self.preview_deck());
+                report(self.overlay.tick());
+            }
             _ => {}
         }
         Ok(())
@@ -335,6 +430,17 @@ impl Application {
                 if id == self.state.id
                     && matches!(self.state.phase, Phase::Recording(_) | Phase::Finalizing) =>
             {
+                if let Some(route) = &self.deck.active
+                    && route.label.is_some()
+                    && route.connected()
+                    && !route.send(Sotto::Preview {
+                        id,
+                        stable: text.clone(),
+                        tentative: preview.clone(),
+                    })
+                {
+                    crate::log!("Deck preview disconnected");
+                }
                 report(self.overlay.partial(text, preview));
             }
             Update::Silence(id, heard) => self.input(Input::Silence(id, heard))?,
@@ -345,6 +451,26 @@ impl Application {
             {
                 self.overlay.hide();
                 cancel_timer(self.window, PREVIEW);
+                if self.deck.active.is_some() {
+                    let held = self
+                        .state
+                        .released
+                        .saturating_sub(self.state.pressed)
+                        .as_secs_f64()
+                        * 1000.;
+                    if let Some(delivery) =
+                        self.deck
+                            .deliver(result, held, self.origin + self.state.released)
+                    {
+                        report(delivery.record(
+                            Outcome::Held,
+                            &mut self.recovery,
+                            &mut self.history,
+                        ));
+                    }
+                    self.input(Input::Delivered)?;
+                    return Ok(());
+                }
                 self.waiting = Some((Instant::now(), result));
                 self.try_paste()?;
             }
@@ -369,14 +495,21 @@ impl Application {
         }
         match effect {
             Effect::Begin => {
-                self.foreground = focus::foreground_app();
+                self.deck.begin(self.state.id, reply);
+                keys::target(self.deck.active.as_ref().map(|route| route.address));
                 self.command(Command::Begin(self.state.id))?;
                 report(self.tray.set(State::Recording));
                 self.recovery.hide();
                 self.overlay.start(reply);
                 watch_timer(self.window, PREVIEW, 50)?;
-                self.placing = true;
-                report(self.focus.inspect(self.state.id, reply, false));
+                self.placing = self.deck.active.is_none();
+                if self.placing {
+                    self.foreground = focus::foreground_app();
+                    report(self.focus.inspect(self.state.id, reply, false));
+                } else {
+                    // Let Deck draw before the first preview timer tick.
+                    self.last_reply = None;
+                }
             }
             Effect::HandsFree => {
                 keys::watch(true);
@@ -391,13 +524,18 @@ impl Application {
                     crate::log!("Hands-free dictation ended by {reason}");
                 }
                 keys::watch(false);
+                keys::target(None);
                 self.command(Command::End)?;
                 self.placing = false;
                 // Run the focus check alongside the final decode.
-                report(self.focus.inspect(self.state.id, false, reply));
+                if self.deck.active.is_none() {
+                    report(self.focus.inspect(self.state.id, false, reply));
+                }
                 report(self.tray.set(State::Transcribing));
             }
             Effect::Cancel(reason) => {
+                keys::target(None);
+                self.deck.cancel();
                 keys::watch(false);
                 self.focus.finish();
                 self.command(Command::Cancel)?;
@@ -423,7 +561,7 @@ impl Application {
                 crate::log!("Asked to stop during a dictation; stopping once it is pasted")
             }
             Effect::Close => {
-                if self.inserter.pending() {
+                if self.inserter.pending() || self.deck.pending() {
                     self.state.stopping = true;
                     watch_timer(self.window, STOP, 500)?;
                 } else {

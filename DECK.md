@@ -1,8 +1,49 @@
 # Dictating into Deck
 
-This is a design for a future integration. [README.md](README.md) describes
-the Windows daemon that runs today. [RUST.md](RUST.md) describes its
-architecture. The interaction rules below are proposed defaults to test.
+The Windows daemon and Deck GUI support the native Claude and Codex draft
+composers. [README.md](README.md) covers use and [RUST.md](RUST.md) covers
+architecture. The first section describes the current protocol. The rest
+is the broader design, including other kinds of fields and platforms.
+
+## Windows protocol v1
+
+The focused composer advertises a nonzero generation on its window as
+`Sotto.Composer.v1`, including while the pipe is offline. At hotkey down
+Sotto posts the foreground HWND and that scalar together. A mic click
+instead supplies the window, token and reply choice in `start`. Sotto
+accepts that request only from the foreground window's registered process
+while dictation is available. A second request cannot steal a recording.
+
+The GUI finds `SottoWindow` and connects to `\\.\pipe\Sotto.Deck.<pid>`.
+The owner-only local pipe rejects remote clients. Each end checks its
+peer's process, logon and executable. Sotto accepts the installed Deck
+client under `%LOCALAPPDATA%\Deck\bin` and the sibling development checkout's
+`deck\target\debug\deck-client.exe`. The Windows-side types are in
+[`wire.rs`](src/desktop/deck/wire.rs). Each frame starts with a four-byte
+little-endian length and contains up to 256 KiB of UTF-8 JSON.
+
+1. Deck sends `{"op":"register","version":1}`. Sotto replies with
+   `{"op":"ready","version":1}`. Each connection has a distinct lifetime.
+2. Sotto sends `begin` with an utterance ID, original window, generation
+   and reply choice. Recognition starts immediately. Deck captures a
+   matching draft, session, revision, selection and optional quote. Sotto
+   accepts one `context` with a destination label within 300 ms. At most
+   64 terms can bias that utterance if received before the first segment
+   closes. A missing binding preserves the final text for Copy.
+3. Sotto replaces queued `preview` updates with the newest stable and
+   tentative text. The GUI sets `Sotto.Preview.v1` to the recording's
+   generation while the preview is visible. Sotto hides its overlay only
+   while that preview is on the foreground window and connected.
+4. Deck can request `finish` or `cancel`. A cancel processed before the
+   final write is dispatched discards that utterance. Sotto sends at most
+   one `commit`, with the ID and dictated text. Deck owns quote formatting
+   and the conditional draft edit. There is no submit operation.
+5. The matching `result` reports `inserted`, `held` or `unknown`. A disconnect
+   or three seconds without a receipt after dispatch counts as unknown.
+   Check the destination before pasting recovered text. A new dictation
+   can begin while the previous receipt is outstanding.
+
+## Design for additional destinations
 
 **The destination is where you started speaking. What you are looking at
 can change while you talk.** You can address Claude on the Mac from

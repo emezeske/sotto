@@ -12,6 +12,7 @@ const NO_SPEECH: usize = SAMPLE_RATE * 5;
 pub enum Command {
     Audio(Vec<f32>),
     Begin(u64),
+    Context(u64, Vec<String>),
     Cancel,
     End,
     ClearPreroll,
@@ -161,6 +162,9 @@ fn run(config: Config, queue: Receiver<Command>, report: &impl Fn(Update)) -> Re
     report(Update::Ready);
     let mut preroll = VecDeque::with_capacity(PREROLL);
     let mut active = None;
+    // Freeze personal replacements for each utterance. A failed reload
+    // keeps the last personal copy and never a previous project's edits.
+    let mut personal = std::mem::take(&mut recognizer.dictionary);
     let mut silence = Silence::default();
     loop {
         let command = select_biased! {
@@ -190,10 +194,20 @@ fn run(config: Config, queue: Receiver<Command>, report: &impl Fn(Update)) -> Re
                 active = Some(id);
                 preview.generation += 1;
                 silence = Silence::default();
-                // Freeze replacements for the utterance. Hotwords
-                // belong to the recognizer and change on restart.
-                recognizer.dictionary.reload(config.dictionary.as_deref());
+                personal.reload(config.dictionary.as_deref());
+                recognizer.dictionary = personal.clone();
+                recognizer.models.context = None;
                 recognizer.begin(preroll.drain(..).collect())?;
+            }
+            Some(Command::Context(id, terms)) => {
+                if active == Some(id) && recognizer.recording.segments == 0 && !terms.is_empty() {
+                    let hints = recognizer
+                        .dictionary
+                        .context(&terms, &recognizer.models.tokens);
+                    if !hints.is_empty() {
+                        recognizer.models.context = Some(std::ffi::CString::new(hints)?);
+                    }
+                }
             }
             Some(Command::End) => {
                 if let Some(id) = active.take() {
@@ -305,6 +319,10 @@ mod tests {
             send(Command::Cancel);
         }
         send(Command::Begin(10));
+        send(Command::Context(
+            10,
+            vec!["Phoebe".into(), "Canvas <- old portrait".into()],
+        ));
         let split = 13 * SAMPLE_RATE / 2;
         push(&sentence[..split]);
         let mut finalized = false;
@@ -313,7 +331,7 @@ mod tests {
                 panic!("stale preview or cancelled result");
             };
             if !stable.is_empty() {
-                assert!(stable.contains("observed Phebe") && !stable.contains("old portrait"));
+                assert!(stable.contains("observed Phoebe") && !stable.contains("Canvas"));
                 finalized = true;
             }
             if finalized {
@@ -329,7 +347,9 @@ mod tests {
         loop {
             match wait() {
                 Update::Final(10, result) => {
-                    assert!(result.text.contains("the old portrait"));
+                    assert!(result.raw.contains("observed Phoebe"));
+                    assert!(result.raw.contains("the old portrait"));
+                    assert!(result.text.contains("the Canvas"));
                     break;
                 }
                 Update::Partial(10, ..) => {}

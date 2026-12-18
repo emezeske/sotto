@@ -24,6 +24,8 @@ pub enum Input {
     Down(Key),
     Up(Key),
     Escape,
+    Cancel,
+    Finish,
     Enter,
     Other,
     Silence(u64, bool),
@@ -106,6 +108,10 @@ impl Controller {
                     return self.cancel("microphone unavailable");
                 }
             }
+            Input::Cancel if matches!(self.phase, Recording(_) | Finalizing) => {
+                self.pending = None;
+                return self.cancel("microphone cancel");
+            }
             Input::Ready if self.phase == Loading => {
                 self.phase = Idle;
                 return Effect::Idle;
@@ -162,6 +168,7 @@ impl Controller {
             return Effect::None;
         };
         match input {
+            Input::Finish => self.finish(now, "microphone"),
             Input::Up(key) if key == self.key && mode == Held => {
                 if elapsed < Duration::from_millis(250) {
                     self.phase = Recording(UntilPause);
@@ -277,6 +284,17 @@ mod tests {
             assert_eq!(state.enter, input == Enter);
         }
     }
+    #[test]
+    fn microphone_can_cancel_until_dispatch_and_finish_without_sending() {
+        for mut state in [recording(), tapped()] {
+            assert_eq!(event(&mut state, Finish, 300), Effect::Finish("microphone"));
+            assert!(!state.enter);
+            assert!(matches!(event(&mut state, Cancel, 301), Effect::Cancel(_)));
+            assert_eq!(state.phase, Phase::Idle);
+            assert_eq!(event(&mut state, Delivered, 302), Effect::None);
+        }
+    }
+
     #[test]
     fn time_limits() {
         let mut state = tapped();

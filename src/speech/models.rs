@@ -63,6 +63,8 @@ impl Drop for Detector {
 pub struct Models {
     recognizer: Recognizer,
     vad: Detector,
+    pub tokens: String,
+    pub context: Option<CString>,
 }
 
 impl Models {
@@ -103,11 +105,13 @@ impl Models {
         settings.model_config.provider = c"cpu".as_ptr();
         settings.decoding_method = method.as_ptr();
         settings.max_active_paths = 4;
+        settings.hotwords_score = config.score;
 
+        let vocabulary = fs::read_to_string(token_path)?;
         let (hotwords, excluded) = if config.greedy {
             Default::default()
         } else {
-            dictionary.hotwords(&fs::read_to_string(token_path)?)
+            dictionary.hotwords(&vocabulary)
         };
         if excluded != 0 {
             crate::log!("Models: omitted {excluded} unspellable dictionary terms");
@@ -121,7 +125,6 @@ impl Models {
             temporary.write_all(hotwords.as_bytes())?;
             hotword_path = model_file(temporary.path())?;
             settings.hotwords_file = hotword_path.as_ptr();
-            settings.hotwords_score = config.score;
             file = Some(temporary);
         }
         // SAFETY: Each path and optional hotword file lives through creation.
@@ -148,6 +151,8 @@ impl Models {
         let models = Self {
             recognizer,
             vad: Detector(handle),
+            tokens: vocabulary,
+            context: None,
         };
         // Pay ONNX Runtime's first-call cost before accepting a gesture.
         let loaded = Instant::now();
@@ -168,7 +173,11 @@ impl Models {
         // SAFETY: All handles are checked before use. Audio is borrowed for
         // the call and the owned UTF-8 text is copied before releasing it.
         unsafe {
-            let handle = SherpaOnnxCreateOfflineStream(self.recognizer.0);
+            let handle = if let Some(hints) = &self.context {
+                SherpaOnnxCreateOfflineStreamWithHotwords(self.recognizer.0, hints.as_ptr())
+            } else {
+                SherpaOnnxCreateOfflineStream(self.recognizer.0)
+            };
             ensure!(!handle.is_null(), "Creating an offline stream failed");
             let stream = Stream(handle);
             SherpaOnnxAcceptWaveformOffline(stream.0, SAMPLE_RATE as i32, audio.as_ptr(), count);

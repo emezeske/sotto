@@ -1,17 +1,16 @@
 # Sotto
 
-Local push-to-talk dictation for Windows. Hold Right Ctrl, speak, release:
-the text is pasted into the focused app. Speech recognition runs on this
-machine (NVIDIA Parakeet TDT 0.6B v2 through sherpa-onnx), so nothing leaves
-it and there is no network round trip.
+Local push-to-talk dictation for Windows. Hold Right Ctrl, speak and
+release to paste in the focused app or insert in the original Deck draft.
+Speech recognition runs on this machine (NVIDIA Parakeet TDT 0.6B v2 through
+sherpa-onnx). Audio stays local, even when the draft lives on a remote host.
 
 ## A personal tool
 
 Sotto is a Rust daemon tuned for my Windows machine, voice and vocabulary.
 The [Rust architecture and acceptance checklist](RUST.md) describes the
 portable parts and the Windows implementation. [Deck integration](DECK.md)
-is a design for dictating into a specific local or remote pane. Other
-desktop platforms and the Deck protocol are future work.
+describes the protocol for local and remote agent drafts on Windows.
 
 It is here so the code is not lost, and in case it is useful to someone
 building their own. You are welcome to take it and make it yours under the
@@ -97,6 +96,30 @@ blocks the paste, Sotto shows the text with Copy and Close buttons instead;
 that window does not take focus either, so Copy then Ctrl+V pastes where you
 were.
 
+## Dictating into Deck
+
+Start Sotto and the Windows Deck client independently. In a native Claude
+or Codex composer, hold or tap Right Ctrl, or click the microphone. The
+selection and draft at the start determine where your text goes. You can
+switch panes or applications while you speak. The original draft receives
+the text without taking focus or touching the clipboard. Hands-free Enter
+in that composer finishes dictation without sending the message. In another
+application, Enter and Escape belong to that application. The right Windows
+key requests a quoted reply from Deck using its selection.
+
+Deck shows the live preview. When the preview is out of view, Sotto shows
+the destination and preview in its floating strip. If the target cannot be
+confirmed, including when a draft changes or closes, Sotto offers Copy.
+If the receipt is missing, check the draft before pasting. Sotto never
+retries a write that might already have succeeded. The tray also keeps
+the last ten dictations available to copy.
+
+Deck can provide up to 64 vocabulary hints for one dictation, including
+entries from a project's `.deck/dictionary.txt`. Personal corrections take
+priority. Sotto keeps audio, recognition context and partial text on the
+computer with the microphone. Deck can send the completed edit to the
+host that owns the draft. Other applications still use clipboard paste.
+
 ## Data
 
 Everything personal lives in `%LOCALAPPDATA%\Sotto`, never in the repo:
@@ -105,7 +128,8 @@ Everything personal lives in `%LOCALAPPDATA%\Sotto`, never in the repo:
 - `dictionary.txt`: the vocabulary (see below).
 - `history\history.jsonl` and `history\audio\`: every dictation, kept
   forever, with its text and its audio as Opus at 32 kbps (about 14 MB per
-  hour of speech).
+  hour of speech). For Deck, `pasted` means an acknowledged draft edit and
+  `pressedEnter` is always false. Any attached quote stays out of history.
 - `history\edits.jsonl`: what you did to each pasted dictation. After a
   paste Sotto reads the text box every 300 ms until your next dictation, the
   box empties or loses focus, or a minute passes, and records the dictation
@@ -132,7 +156,7 @@ recognizer's own text too, as `asrText`.
 
 ## How it works
 
-Sotto divides the work across six long-lived application threads.
+Sotto divides the work across seven long-lived application threads.
 
 - **UI thread**: the low-level keyboard hook, the tray icon, the state
   machine, the overlay and pasting. Windows silently
@@ -147,6 +171,9 @@ Sotto divides the work across six long-lived application threads.
   knows from UI Automation's focus events.
 - **History thread**: encodes the audio and appends the history files, so a
   slow disk never holds up the UI thread.
+- **Deck thread**: checks the local client and exchanges commands, previews
+  and receipts over a Windows named pipe. The hook reads only window and
+  composer identifiers. Neither the hook nor the UI waits for a reply.
 - **Preview thread**: its own copy of the model, decoding the phrase still
   being spoken for the overlay, so the transcriber never waits for it.
 - **Audio thread**: WASAPI capture at 16 kHz mono. The microphone stays open
@@ -161,7 +188,8 @@ Sotto divides the work across six long-lived application threads.
   key, picked up while a hands-free dictation waits for the pause or Enter,
   and the log says so.
 
-Text goes in through the clipboard and Ctrl+V. A temporary reader saves
+Outside Deck composers, text goes in through the clipboard and Ctrl+V.
+A temporary reader saves
 the clipboard off the UI thread because an app can take time to produce
 the contents. If the read takes over 200 ms or the foreground window
 changes during the read, Sotto offers Copy instead. It restores the

@@ -1,5 +1,6 @@
 mod application;
 mod audio;
+mod deck;
 mod focus;
 mod keys;
 mod paste;
@@ -28,7 +29,8 @@ enum Event {
     Clipboard,
     Focus,
     Edit(EditEntry),
-    Key(Input),
+    Key(Input, Option<deck::Address>),
+    Deck(deck::Notice),
     Raw(u64),
     Tray,
     Taskbar,
@@ -84,7 +86,18 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
             }
         },
         _ if TASKBAR.get() == message && message != 0 => Some(Event::Taskbar),
-        _ => keys::input(message, w.0).map(Event::Key),
+        keys::DICTATE | keys::REPLY => Some(Event::Key(
+            Input::Down(if message == keys::REPLY {
+                crate::gesture::Key::Reply
+            } else {
+                crate::gesture::Key::Dictate
+            }),
+            Some(deck::Address {
+                window: w.0 as isize,
+                token: l.0,
+            }),
+        )),
+        _ => keys::input(message, w.0).map(|input| Event::Key(input, None)),
     };
     if let Some(event) = event {
         UI.with_borrow(|queue| {

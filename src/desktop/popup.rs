@@ -424,6 +424,8 @@ pub struct Overlay {
     replying: bool,
     until_told: bool,
     display: Display,
+    hidden: bool,
+    destination: Option<String>,
 }
 impl Overlay {
     pub fn new(instance: HINSTANCE, owner: HWND) -> Result<Self> {
@@ -435,15 +437,32 @@ impl Overlay {
             replying: false,
             until_told: false,
             display: Display::default(),
+            hidden: false,
+            destination: None,
         })
     }
     pub fn start(&mut self, replying: bool) {
         self.started = Some(Instant::now());
         self.replying = replying;
+        self.hidden = false;
+        self.destination = None;
         self.until_told = false;
         self.placed = false;
         self.anchor = None;
         self.display = Display::default();
+    }
+    pub fn deck(&mut self, hidden: bool, destination: Option<&str>) -> Result<()> {
+        if hidden == self.hidden && destination == self.destination.as_deref() {
+            return Ok(());
+        }
+        self.hidden = hidden;
+        self.destination = destination.map(str::to_owned);
+        if hidden {
+            self.popup.hide();
+            Ok(())
+        } else {
+            self.place(None)
+        }
     }
     pub fn listen_until_told(&mut self) {
         self.until_told = true;
@@ -486,6 +505,9 @@ impl Overlay {
         let Some(start) = self.started else {
             return Ok(());
         };
+        if self.hidden {
+            return Ok(());
+        }
         let metrics = Metrics::new(self.anchor)?;
         let width = if self.anchor.is_some() {
             metrics.width(560, 45)
@@ -493,7 +515,25 @@ impl Overlay {
             metrics.width(900, 60)
         };
         let padding = metrics.px(12);
-        let words = &self.display.words;
+        let named;
+        let words = if let Some(label) = &self.destination {
+            let words = &self.display.words;
+            let prefix = format!("{label}\n");
+            named = Words {
+                stable: format!("{prefix}{}", words.stable),
+                joined: format!(
+                    "{prefix}{}",
+                    if words.joined.is_empty() {
+                        "Listening..."
+                    } else {
+                        &words.joined
+                    }
+                ),
+            };
+            &named
+        } else {
+            &self.display.words
+        };
         let font_size = metrics.px(15);
         let mut area = RECT {
             left: padding,
@@ -559,6 +599,7 @@ impl Overlay {
 }
 
 pub struct Recovery {
+    title: String,
     popup: Popup,
     text: String,
     buttons: [RECT; 2],
@@ -568,6 +609,7 @@ pub struct Recovery {
 impl Recovery {
     pub fn new(instance: HINSTANCE, owner: HWND) -> Result<Self> {
         Ok(Self {
+            title: TITLE.into(),
             popup: Popup::new(instance, owner, w!("SottoUnpastedText"), false)?,
             text: String::new(),
             buttons: Default::default(),
@@ -579,6 +621,10 @@ impl Recovery {
         self.popup.hide();
     }
     pub fn show(&mut self, text: String) -> Result<()> {
+        self.hold(text, TITLE.into())
+    }
+    pub fn hold(&mut self, text: String, title: String) -> Result<()> {
+        self.title = title;
         self.text = text;
         self.hover = None;
         self.render()
@@ -616,7 +662,7 @@ impl Recovery {
         font(dc, metrics.px(12), |_| {
             draw_text(
                 dc,
-                TITLE,
+                &self.title,
                 COLORREF(0x969696),
                 RECT {
                     top: padding,

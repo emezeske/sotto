@@ -2,7 +2,8 @@
 
 Sotto is local push-to-talk dictation for Windows: hold Right Ctrl, speak,
 release, and the text is pasted into the focused app (the right Windows key
-does the same, quoting the selected text first). Rust 2024 on plain Win32,
+requests a quoted reply). A native Deck composer receives a conditional
+draft edit through the [local bridge](DECK.md). Rust 2024 on plain Win32,
 with speech recognition through sherpa-onnx. [README.md](README.md) covers
 the design, the threads, and evaluation against Wispr Flow.
 
@@ -22,10 +23,14 @@ the design, the threads, and evaluation against Wispr Flow.
 - **Blocking waits take a finite timeout**, then log and propagate failure.
   Dev scripts are exempt: a plain `subprocess.run`, with no timeout and no
   try/except around it. A person at the terminal can press Ctrl-C.
-- **The keyboard hook callback only posts a message, and nothing slow runs
-  on the UI thread**, which runs the hook: Windows silently removes a
-  low-level hook whose callback is slow. Model work stays on the transcriber
-  thread.
+- **The keyboard hook posts a message with scalar values only.** Snapshot
+  the foreground HWND and composer generation at the gesture. No IPC or
+  logging in the hook and nothing slow on its UI thread. Windows silently
+  removes a slow hook. Model work stays on the transcriber thread.
+- **A Deck gesture never falls back to clipboard paste or submits a draft.**
+  Bind it to the original connection and utterance. Offer Copy on failure
+  and never retry a write without a receipt. Keep audio, tentative text and
+  recognition context on the microphone machine.
 - **Use only sherpa-onnx's C API.** Keep the header in `third_party/` in
   sync with the pinned archive and checksums in `scripts/fetch.py`.
 - **Use Windows APIs directly** through windows-rs for Win32, WASAPI and

@@ -1,6 +1,6 @@
 use std::{cmp::Reverse, collections::HashMap, fs, path::Path};
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Dictionary {
     terms: Vec<String>,
     replacements: Vec<(String, String)>,
@@ -8,6 +8,16 @@ pub struct Dictionary {
 
 fn word(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || !byte.is_ascii()
+}
+
+fn matches_prefix(rest: &str, phrase: &str) -> bool {
+    rest.get(..phrase.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(phrase))
+        && (!word(phrase.as_bytes()[phrase.len() - 1])
+            || !rest
+                .as_bytes()
+                .get(phrase.len())
+                .is_some_and(|&byte| word(byte)))
 }
 
 impl Dictionary {
@@ -56,15 +66,10 @@ impl Dictionary {
             let rest = &text[at..];
             // Apostrophes are boundaries, so possessives keep their suffix.
             if (at == 0 || !word(text.as_bytes()[at - 1]))
-                && let Some((error, term)) = self.replacements.iter().find(|(error, _)| {
-                    rest.get(..error.len())
-                        .is_some_and(|head| head.eq_ignore_ascii_case(error))
-                        && (!word(error.as_bytes()[error.len() - 1])
-                            || !rest
-                                .as_bytes()
-                                .get(error.len())
-                                .is_some_and(|&byte| word(byte)))
-                })
+                && let Some((error, term)) = self
+                    .replacements
+                    .iter()
+                    .find(|(error, _)| matches_prefix(rest, error))
             {
                 result.push_str(term);
                 at += error.len();
@@ -75,6 +80,66 @@ impl Dictionary {
             at += next.len_utf8();
         }
         result
+    }
+
+    // Project lines may add recognition hints and explicit corrections for
+    // this utterance. Only plain words reach the per-stream scoring syntax.
+    pub fn context(&mut self, lines: &[String], tokens: &str) -> String {
+        let mut extra = Self::default();
+        let mut replacements = Vec::new();
+        let valid = |s: &str| {
+            !s.is_empty()
+                && s.len() <= 64
+                && s.chars().any(char::is_alphabetic)
+                && s.chars().all(|c| c.is_alphanumeric() || " ._-".contains(c))
+        };
+        for line in lines.iter().take(64) {
+            if line.len() > 192 || line.chars().any(char::is_control) {
+                continue;
+            }
+            let (term, errors) = line.split_once("<-").unwrap_or((line, ""));
+            let term = term.trim();
+            if !valid(term)
+                || self
+                    .terms
+                    .iter()
+                    .chain(&extra.terms)
+                    .any(|t| t.eq_ignore_ascii_case(term))
+            {
+                continue;
+            }
+            extra.terms.push(term.to_owned());
+            for error in errors.split(',').map(str::trim).filter(|e| valid(e)) {
+                // A longer project phrase must not win over a personal
+                // name or a correction inside the phrase.
+                if !error.char_indices().any(|(at, _)| {
+                    (at == 0 || !word(error.as_bytes()[at - 1]))
+                        && self
+                            .terms
+                            .iter()
+                            .chain(self.replacements.iter().map(|(from, _)| from))
+                            .any(|phrase| matches_prefix(&error[at..], phrase))
+                }) {
+                    replacements.push((error.to_owned(), term.to_owned()));
+                }
+            }
+        }
+        for (error, term) in &replacements {
+            if !replacements
+                .iter()
+                .any(|(other, t)| error.eq_ignore_ascii_case(other) && t != term)
+            {
+                self.replacements.push((error.clone(), term.clone()));
+            }
+        }
+        self.replacements
+            .sort_by_key(|(error, _)| Reverse(error.len()));
+        extra
+            .hotwords(tokens)
+            .0
+            .lines()
+            .collect::<Vec<_>>()
+            .join("/")
     }
 
     pub fn hotwords(&self, tokens: &str) -> (String, usize) {
@@ -131,6 +196,36 @@ fn split_word(word: &str, ids: &HashMap<&str, usize>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn project_phrases_do_not_consume_personal_terms_or_corrections() {
+        let mut dictionary = Dictionary::parse("Deck <- dek\nParakeet <- para keet");
+        dictionary.context(&["Wrong <- deck app, open dek, para keet model".into()], "");
+        assert_eq!(
+            dictionary.apply("Deck app, open dek, para keet model"),
+            "Deck app, open Deck, Parakeet model"
+        );
+    }
+
+    #[test]
+    fn contextual_hints_cannot_override_personal_or_inject_scores() {
+        let mut dictionary = Dictionary::parse("Deck <- dek");
+        let hints = dictionary.context(
+            &[
+                "Sotto <- sotto voice".into(),
+                "overwrite <- dek".into(),
+                "bad/term:12".into(),
+                "A <- shared".into(),
+                "B <- shared".into(),
+            ],
+            "▁ 1\nS 2\no 3\nt 4",
+        );
+        assert_eq!(
+            dictionary.apply("dek sotto voice shared"),
+            "Deck Sotto shared"
+        );
+        assert_eq!(hints, "▁ S o t t o");
+    }
+
     #[test]
     fn whole_words_longest_first() {
         let dictionary = Dictionary::parse(

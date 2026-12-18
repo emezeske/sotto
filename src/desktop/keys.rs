@@ -1,3 +1,4 @@
+use super::deck::Address;
 use crate::gesture::{Input, Key};
 use anyhow::{Result, ensure};
 use std::cell::Cell;
@@ -9,6 +10,8 @@ use windows::Win32::{
     },
 };
 
+pub const DICTATE: u32 = WM_APP + 6;
+pub const REPLY: u32 = WM_APP + 7;
 pub const DOWN: u32 = WM_APP + 1;
 pub const UP: u32 = WM_APP + 2;
 pub const OTHER: u32 = WM_APP + 3;
@@ -54,11 +57,43 @@ struct Keyboard {
     held: [bool; 2],
     commands: [bool; 2],
     watch: bool,
+    target: Option<Address>,
     events: u64,
     post_failed: bool,
 }
 
 impl Keyboard {
+    fn event(
+        &mut self,
+        key: VIRTUAL_KEY,
+        down: bool,
+        injected: bool,
+        current: Option<Address>,
+    ) -> (Option<(u32, usize, isize)>, bool) {
+        // A key paired with an already suppressed down stays suppressed,
+        // even if the foreground changes while the user is holding it.
+        let paired =
+            (key == VK_RETURN && self.commands[0]) || (key == VK_ESCAPE && self.commands[1]);
+        if self.target.is_some()
+            && self.target != current
+            && !matches!(key, VK_RCONTROL | VK_RWIN)
+            && !paired
+        {
+            self.events = self.events.wrapping_add(1);
+            return (None, false);
+        }
+        let (post, swallow) = self.key(key, down, injected);
+        let payload = post.map(|(message, value)| match (message, current) {
+            (DOWN, Some(target)) => (
+                if value == 0 { DICTATE } else { REPLY },
+                target.window as usize,
+                target.token,
+            ),
+            _ => (message, value, 0),
+        });
+        (payload, swallow)
+    }
+
     fn key(
         &mut self,
         key: VIRTUAL_KEY,
@@ -95,7 +130,7 @@ impl Keyboard {
                 self.commands[index] = down;
                 return (None, true);
             }
-            if down && self.watch {
+            if down && (self.watch || self.target.is_some()) {
                 self.commands[index] = true;
                 return (Some((OTHER, key.0 as usize)), true);
             }
@@ -117,15 +152,22 @@ unsafe extern "system" fn callback(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
         let event = unsafe { &*(l.0 as *const KBDLLHOOKSTRUCT) };
         let swallow = KEYBOARD.with(|slot| {
             let mut keyboard = slot.get();
-            let (post, swallow) = keyboard.key(
-                VIRTUAL_KEY(event.vkCode as u16),
-                matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN),
-                event.flags.contains(LLKHF_INJECTED),
-            );
-            if let Some((message, value)) = post {
+            let key = VIRTUAL_KEY(event.vkCode as u16);
+            let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
+            let current =
+                if down && (matches!(key, VK_RCONTROL | VK_RWIN) || keyboard.target.is_some()) {
+                    Address::current()
+                } else {
+                    None
+                };
+            let (post, swallow) =
+                keyboard.event(key, down, event.flags.contains(LLKHF_INJECTED), current);
+            if let Some((message, value, token)) = post {
                 // SAFETY: Scalar payload only. Never log or wait in the hook.
-                if unsafe { PostMessageW(Some(keyboard.window), message, WPARAM(value), LPARAM(0)) }
-                    .is_err()
+                if unsafe {
+                    PostMessageW(Some(keyboard.window), message, WPARAM(value), LPARAM(token))
+                }
+                .is_err()
                 {
                     keyboard.post_failed = true;
                     slot.set(keyboard);
@@ -141,6 +183,15 @@ unsafe extern "system" fn callback(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     }
     // SAFETY: Unhandled events continue unchanged down the hook chain.
     unsafe { CallNextHookEx(None, code, w, l) }
+}
+
+pub fn target(address: Option<Address>) {
+    KEYBOARD.with(|slot| {
+        slot.set(Keyboard {
+            target: address,
+            ..slot.get()
+        })
+    });
 }
 
 pub fn watch(all: bool) {
@@ -315,6 +366,52 @@ mod tests {
         assert_eq!(keys.key(VK_RCONTROL, true, false), (Some((DOWN, 0)), false));
         assert_eq!(keys.key(VK_RCONTROL, false, false), (Some((UP, 0)), false));
     }
+    #[test]
+    fn focus_change_preserves_the_address_and_foreground_keys() {
+        let original = Some(Address {
+            window: 100,
+            token: 12,
+        });
+        let other = Some(Address {
+            window: 100,
+            token: 13,
+        });
+        let mut keys = Keyboard::default();
+        assert_eq!(
+            keys.event(VK_RWIN, true, false, original),
+            (Some((REPLY, 100, 12)), false)
+        );
+        keys.target = original;
+        assert_eq!(
+            keys.event(VK_RWIN, false, false, other),
+            (Some((UP, 1, 0)), true)
+        );
+        keys.watch = true;
+        for focus in [other, None] {
+            for key in [VK_RETURN, VK_ESCAPE, VK_V] {
+                assert_eq!(keys.event(key, true, false, focus), (None, false));
+            }
+        }
+        assert!(keys.event(VK_ESCAPE, true, false, original).1);
+        assert_eq!(keys.event(VK_RETURN, true, false, other), (None, false));
+        assert_eq!(keys.event(VK_ESCAPE, false, false, other), (None, true));
+    }
+
+    #[test]
+    fn enter_while_holding_a_deck_hotkey_cannot_submit_the_draft() {
+        let mut keys = Keyboard {
+            target: Some(Address {
+                window: 1,
+                token: 2,
+            }),
+            ..Default::default()
+        };
+        keys.key(VK_RCONTROL, true, false);
+        assert_eq!(keys.key(VK_RETURN, true, false), (Some((OTHER, 13)), true));
+        keys.target = None;
+        assert_eq!(keys.key(VK_RETURN, false, false), (None, true));
+    }
+
     #[test]
     fn swallowing_is_paired_even_after_mode_change() {
         for key in [VK_ESCAPE, VK_RETURN] {

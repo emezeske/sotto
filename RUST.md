@@ -2,8 +2,8 @@
 
 One Cargo package builds the Windows tray daemon `sotto` and the offline
 CLI `sotto-transcribe`. Both use the same speech engine. The Windows
-daemon remains useful to any foreground application. The proposed
-[Deck integration](DECK.md) adds a direct route to a specific input.
+daemon remains useful to any foreground application. The
+[Deck integration](DECK.md) adds a direct route to a native agent draft.
 
 ## Architecture
 
@@ -14,6 +14,7 @@ daemon remains useful to any foreground application. The proposed
 | `dictionary`, `edits` | Parse vocabulary, apply replacements and track changes to the dictated span. |
 | `history`, `wav`, `cli` | Write Opus and JSONL on a bounded queue, load recent entries and transcribe WAV files offline. |
 | `desktop` | Run the Windows message pump. Coordinate hotkeys, capture, focus, paste, preview, recovery, tray and login. |
+| `desktop::deck` | Pin each gesture to a composer and exchange messages over a local named pipe. Keep preview and delivery queues separate. |
 | `worker` | Own threads and enforce shutdown deadlines. |
 
 The UI owns the state transitions. The hook handles only the immediate key
@@ -123,9 +124,9 @@ the previous daemon if it was running. Preserve the data and login paths.
 
 ## Future platforms and Deck
 
-Introduce the local integration protocol behind the same core gesture and
-recognition model. Keep ordinary insertion and registered-destination
-delivery separate. Later, first run the portable core and offline CLI
+The local integration protocol uses the same core gestures and recognition
+model. Keep ordinary insertion and registered-destination delivery separate.
+For other desktop platforms, first run the portable core and offline CLI
 tests on macOS and Linux. Then implement the native microphone, hotkeys,
 permissions, tray, clipboard, text access and presentation independently.
 Document desktop-specific capability gaps before promising equivalent

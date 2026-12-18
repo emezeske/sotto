@@ -8,7 +8,7 @@ fn main() -> anyhow::Result<()> {
     bindgen::Builder::default()
         .header(HEADER)
         .allowlist_function("SherpaOnnxGetVersionStr")
-        .allowlist_function("SherpaOnnxCreateOffline(Recognizer|Stream)")
+        .allowlist_function("SherpaOnnxCreateOffline(Recognizer|Stream|StreamWithHotwords)")
         .allowlist_function("SherpaOnnxDestroyOffline(Recognizer|RecognizerResult|Stream)")
         .allowlist_function(
             "SherpaOnnx(AcceptWaveformOffline|DecodeOfflineStream|GetOfflineStreamResult)",
