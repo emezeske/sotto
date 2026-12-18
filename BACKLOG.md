@@ -17,7 +17,7 @@ history.
 
 [Deck integration](DECK.md) covers stable destinations, microphone controls,
 cross-pane replies, preview placement, project terminology, correction
-suggestions and recovery. The first target is a Deck-owned text field.
+suggestions and recovery. Native Claude and Codex drafts support dictation.
 The items below include the broader use of these ideas in other apps.
 
 - **Attach other context by key.** Like the right Windows key's reply, a key that adds

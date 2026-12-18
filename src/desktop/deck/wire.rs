@@ -164,13 +164,34 @@ mod tests {
     use super::*;
     #[test]
     fn bounded_frames_and_versioned_messages() {
-        tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap().block_on(async {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
             let mut frame = Vec::new();
-            write(&mut frame,&Sotto::Commit{id:7,text:"音".into()}).await.unwrap();
-            assert!(matches!(read::<Sotto>(&mut frame.as_slice()).await.unwrap(),Sotto::Commit{id:7,text} if text=="音"));
-            assert!(read::<Deck>(&mut u32::MAX.to_le_bytes().as_slice()).await.is_err());
-            assert!(read::<Sotto>(&mut &frame[..frame.len()-1]).await.is_err());
-            assert!(serde_json::from_str::<Deck>(r#"{"op":"result","id":1,"outcome":"send"}"#).is_err());
+            let message = Sotto::Commit {
+                id: 7,
+                text: "音".into(),
+            };
+            write(&mut frame, &message).await.unwrap();
+            let payload = r#"{"op":"commit","id":7,"text":"音"}"#.as_bytes();
+            assert_eq!(
+                &frame[..4],
+                &u32::try_from(payload.len()).unwrap().to_le_bytes()
+            );
+            assert_eq!(&frame[4..], payload);
+            let decoded = read::<Sotto>(&mut frame.as_slice()).await.unwrap();
+            assert!(matches!(decoded, Sotto::Commit { id: 7, text } if text == "音"));
+            assert!(
+                read::<Deck>(&mut u32::MAX.to_le_bytes().as_slice())
+                    .await
+                    .is_err()
+            );
+            assert!(read::<Sotto>(&mut &frame[..frame.len() - 1]).await.is_err());
+            assert!(
+                serde_json::from_str::<Deck>(r#"{"op":"result","id":1,"outcome":"send"}"#).is_err()
+            );
         });
     }
 }

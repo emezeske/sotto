@@ -343,6 +343,23 @@ mod tests {
             SetPropW(window.0, w!("Sotto.Composer.v1"), value)?;
             assert!(!target.preview_visible(window.0));
             RemovePropW(window.0, w!("Sotto.Composer.v1"))?;
+            let (out, mut queue) = mpsc::channel(1);
+            let mut bridge = Bridge::default();
+            bridge.connected(Peer {
+                serial: 9,
+                pid: std::process::id(),
+                out,
+                preview: watch::channel(None).0,
+            });
+            assert!(bridge.permits(9, target));
+            assert!(!bridge.permits(7, target));
+            // The composer can blur between key-down and Begin.
+            bridge.next = Some(target);
+            bridge.begin(42, true);
+            assert!(matches!(
+                queue.try_recv(),
+                Ok(Sotto::Begin { id: 42, window, token: 9, reply: true }) if window == target.window
+            ));
             SetPropW(window.0, w!("Sotto.Preview.v1"), value)?;
             assert!(target.preview_visible(window.0));
             assert!(!target.preview_visible(HWND::default()));

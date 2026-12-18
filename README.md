@@ -48,6 +48,8 @@ dictation", which releases the microphone and ignores Right Ctrl until
 unchecked (a restart always comes back unpaused), and "Start at login".
 `sotto.exe --console` also prints the log to a console window.
 
+## Dictating in ordinary applications
+
 Pressing any other key while holding Right Ctrl cancels, so Right Ctrl
 shortcuts still work. Pressing Right Ctrl while the last dictation is still
 being transcribed starts the next one as soon as that is pasted.
@@ -130,8 +132,8 @@ Everything personal lives in `%LOCALAPPDATA%\Sotto`, never in the repo:
   forever, with its text and its audio as Opus at 32 kbps (about 14 MB per
   hour of speech). For Deck, `pasted` means an acknowledged draft edit and
   `pressedEnter` is always false. Any attached quote stays out of history.
-- `history\edits.jsonl`: what you did to each pasted dictation. After a
-  paste Sotto reads the text box every 300 ms until your next dictation, the
+- `history\edits.jsonl`: edits after clipboard paste in ordinary applications.
+  Sotto reads the text box every 300 ms until your next dictation, the
   box empties or loses focus, or a minute passes, and records the dictation
   as you left it. Only that span is kept, never the rest of the box, and
   password fields are never read. Each edit's `kind` is `unchanged`,
@@ -189,9 +191,9 @@ Sotto divides the work across seven long-lived application threads.
   and the log says so.
 
 Outside Deck composers, text goes in through the clipboard and Ctrl+V.
-A temporary reader saves
-the clipboard off the UI thread because an app can take time to produce
-the contents. If the read takes over 200 ms or the foreground window
+A temporary reader saves the clipboard off the UI thread because an app
+can take time to produce the contents. If the read takes over 200 ms
+or the foreground window
 changes during the read, Sotto offers Copy instead. It restores the
 previous clipboard 300 ms after paste unless something else was copied
 meanwhile. Dictations are kept out of Win+V history.
