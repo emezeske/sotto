@@ -1,6 +1,5 @@
 #!/usr/bin/env -S uv run --script
-"""Formats the repo's Python scripts with ruff (settings in .ruff.toml): the
-clang-format.py of the script tree, with the same flags.
+"""Formats the repo's Python scripts with ruff using .ruff.toml.
 
 Usage:
   uv run scripts/script-format.py scripts/foo.py [more files...]

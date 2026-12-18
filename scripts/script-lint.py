@@ -1,7 +1,6 @@
 #!/usr/bin/env -S uv run --script
 """Lints the repo's Python scripts with ruff check and the ty type checker
-(rules in .ruff.toml and ty.toml): the clang-tidy.py of the script tree, with
-the same flags.
+using .ruff.toml and ty.toml.
 
 Usage:
   uv run scripts/script-lint.py scripts/foo.py [more files...]

@@ -36,13 +36,14 @@ README.md first.
 2. **Check every claim.** Each comment, commit message and doc statement: is
    it true, are its numbers measured, does the code do what it says?
 3. **Check the code makes sense.**
-   - Threads: Sotto has six (UI, audio capture, transcriber, preview,
-     focus, history). Which one runs each changed line, and does it keep that
+   - Threads: Sotto has six long-lived threads (UI, audio capture, transcriber,
+     preview, focus, history) and a temporary clipboard reader.
+     Which one runs each changed line, and does it keep that
      thread's rules? Data shared across threads is locked or atomic;
      callbacks into another thread post rather than call.
-   - Lifetime and teardown: thread members declared after what they touch;
-     the shutdown order in `main.cc`; a posted message whose payload
-     outlives its window; COM objects released before `CoUninitialize`.
+   - Check the shutdown order in `src/desktop/`. Drop senders before joining
+     workers. Check timers and posted messages that outlive their windows.
+     Release COM objects before `CoUninitialize`.
    - Win32 and COM: every HRESULT, BOOL and handle checked; every handle,
      GDI object and clipboard open released on every path, including
      errors; nothing that can stall (UI Automation, the clipboard, a device)
@@ -59,7 +60,7 @@ README.md first.
    before it.
 6. **Latency and accuracy.** Anything on the path from key-up to paste:
    measure `release to insert` or the decode time rather than guess. A
-   recognition change: `uv run scripts/compare-with-wispr.py --count 150`
+   recognition change: `uv run scripts/compare-with-wispr.py --count 150 --show 0`
    before and after, and give the numbers.
 7. **Look for excess**: needless complexity, dead code, leftover
    scaffolding, duplication of something that already exists, abstractions

@@ -1,0 +1,5 @@
+[build]
+target-dir = "build/cargo"
+
+[env]
+LIBCLANG_PATH = 'C:\Program Files\LLVM\bin'

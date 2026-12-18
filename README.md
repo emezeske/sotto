@@ -7,10 +7,11 @@ it and there is no network round trip.
 
 ## A personal tool
 
-Sotto is me building exactly the dictation tool I want, for my own Windows
-machine, my own voice and my own vocabulary. It is not a product: it makes
-no attempt to work on other setups, and its defaults, dictionary and design
-choices are tuned for one user.
+Sotto is a Rust daemon tuned for my Windows machine, voice and vocabulary.
+The [Rust architecture and acceptance checklist](RUST.md) describes the
+portable parts and the Windows implementation. [Deck integration](DECK.md)
+is a design for dictating into a specific local or remote pane. Other
+desktop platforms and the Deck protocol are future work.
 
 It is here so the code is not lost, and in case it is useful to someone
 building their own. You are welcome to take it and make it yours under the
@@ -19,17 +20,27 @@ requests are not accepted.
 
 ## Build and run
 
-Needs Visual Studio 2026 with the C++ workload, CMake 3.28 or newer, LLVM
-(for clangd and clang-format), and [uv](https://docs.astral.sh/uv/).
+On Windows 11 x64 install stable Rust for MSVC, Visual Studio with the
+C++ workload and Windows SDK, CMake for the native Opus dependency,
+LLVM for libclang, and [uv](https://docs.astral.sh/uv/). The default
+libclang directory is `C:\Program Files\LLVM\bin`. Set `LIBCLANG_PATH`
+if it lives elsewhere.
 
 ```
-cmake -P scripts/fetch-models.cmake
+uv run scripts/fetch.py
 uv run scripts/test.py
 uv run scripts/run.py
 ```
 
-The first build downloads the prebuilt sherpa-onnx libraries and GoogleTest.
-`run.py` stops a running Sotto cleanly, builds, and starts the new build.
+Cargo downloads the pinned sherpa-onnx DLLs and import library on first
+build. `uv run scripts/build.py` puts both release executables under
+`build/cargo/release/`. The existing daemon stays up during development.
+`run.py` stages the release, requests a graceful shutdown, installs into
+`build/`, starts Sotto and waits for readiness. It attempts to restore the
+previous files if installation or startup fails. Use
+`uv run scripts/run.py --stop` to quit without reinstalling.
+The installed path remains `build/sotto.exe`, including at login.
+
 Sotto runs in the tray, its icon (`assets/tray-icon.png`, built into the
 exe) grey when idle, red while listening, amber while transcribing, faded
 while paused, and purple if it failed to start. Clicking it lists the last
@@ -44,7 +55,7 @@ being transcribed starts the next one as soon as that is pasted.
 
 A tap of Right Ctrl (under 250 ms) starts a hands-free dictation instead. It
 ends and pastes when you stop speaking for about 1.5 s (0.25 s for the
-voice detector plus `hands_free_pause_milliseconds` in `config.h`), or at
+voice detector plus 1.25 s in `src/speech/live.rs`), or at
 another tap. Enter ends it by pasting and then pressing Enter, which sends a
 chat message; Esc cancels it. Sotto keeps both keys from the app while a
 hands-free dictation runs, so the app never sees your Enter before the
@@ -121,10 +132,10 @@ recognizer's own text too, as `asrText`.
 
 ## How it works
 
-One process, six threads:
+Sotto divides the work across six long-lived application threads.
 
 - **UI thread**: the low-level keyboard hook, the tray icon, the state
-  machine (`controller.cc`), the overlay and pasting. Windows silently
+  machine, the overlay and pasting. Windows silently
   removes a hook it judges slow, so raw keyboard input is watched too: key
   presses the hook stops seeing get it reinstalled, with a line in the log.
 - **Focus thread**: at key-down, finds the caret through the Win32 caret or
@@ -150,14 +161,18 @@ One process, six threads:
   key, picked up while a hands-free dictation waits for the pause or Enter,
   and the log says so.
 
-Text goes in through the clipboard and Ctrl+V. The previous clipboard is put
-back 300 ms later, unless something else was copied meanwhile, and
-dictations are kept out of Win+V history.
+Text goes in through the clipboard and Ctrl+V. A temporary reader saves
+the clipboard off the UI thread because an app can take time to produce
+the contents. If the read takes over 200 ms or the foreground window
+changes during the read, Sotto offers Copy instead. It restores the
+previous clipboard 300 ms after paste unless something else was copied
+meanwhile. Dictations are kept out of Win+V history.
 
 ## Wispr Flow data
 
 ```
 uv run scripts/export-wispr-history.py
+uv run scripts/build.py sotto-transcribe
 uv run scripts/compare-with-wispr.py --count 100
 ```
 
@@ -171,28 +186,20 @@ disagreement with Wispr's raw ASR and the decode latency.
 
 ## Next steps
 
-1. An LLM cleanup stage through llama.cpp: fillers, self-corrections, lists.
-   Cache the system prompt's KV state and use the transcript as the
-   speculative draft.
-2. Context: per-app prompts from the foreground process, and the text near
-   the cursor through UI Automation, with a timeout.
-3. Fine-tune a small cleanup model on the Wispr pairs (`asrText` to
-   `formattedText`, and to `editedTextUnbounded` where the text was edited
-   after pasting).
+See [Deck integration](DECK.md) and the [backlog](BACKLOG.md) for
+contextual vocabulary, quoted replies, other platforms and evaluation.
 
 ## Third-party licenses
 
 The only third-party code in this repo is sherpa-onnx's C API header, under
 the Apache License 2.0 ([third_party/sherpa-onnx/LICENSE](third_party/sherpa-onnx/LICENSE)).
-Everything else is downloaded at build time or by `fetch-models.cmake`, and
-comes with its own license:
+Cargo dependencies are pinned in `Cargo.lock`. The runtime and model
+downloads use `scripts/fetch.py`. They come with their own licenses.
 
 - [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) prebuilt libraries
   (Apache 2.0), which include [ONNX Runtime](https://github.com/microsoft/onnxruntime)
   (MIT).
 - [Opus](https://opus-codec.org/) (BSD 3-clause).
-- [GoogleTest](https://github.com/google/googletest) (BSD 3-clause), for
-  tests only.
 - [NVIDIA Parakeet TDT 0.6B v2](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2)
   (CC BY 4.0), in sherpa-onnx's int8 ONNX conversion.
 - [Silero VAD](https://github.com/snakers4/silero-vad) (MIT).

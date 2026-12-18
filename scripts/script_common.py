@@ -6,10 +6,9 @@ scope.
 """
 
 import os
-import shutil
 import subprocess
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -108,18 +107,6 @@ def select_files(
     else:
       files.append(argument)
   return list(dict.fromkeys(files))
-
-
-def find_executable(candidates: Sequence[str]) -> str | None:
-  """The first candidate that is an executable file; a bare name is looked
-  up on PATH."""
-  for candidate in candidates:
-    found = shutil.which(candidate)
-    if found:
-      return found
-    if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
-      return candidate
-  return None
 
 
 def run_tool_on_files(command: list[str], files: list[str]) -> int:

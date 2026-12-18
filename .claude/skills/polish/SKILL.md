@@ -19,29 +19,26 @@ test that reveals a bug outside the change.
    hook callback only posts; nothing slow on the UI thread), unchecked
    failures, unbounded waits, simplicity, and the comments a maintainer would
    need.
-3. **Dead code**: for every symbol removed, renamed or made unreachable,
-   grep for leftovers. Remove unused includes, declarations, branches and
-   members. No shims or `// removed` comments.
-4. **Docs**: update README.md or AGENTS.md where the change
-   made them wrong. Never add a new `.md` to record the review.
+3. **Dead code**: grep for leftovers after removing or renaming a symbol.
+   Remove stale imports, declarations, branches and members.
+4. **Docs**: update README.md or AGENTS.md where the change made them wrong.
+   Never add a new document to record the review.
 5. **Format, lint, build, test**:
 
    ```
-   uv run scripts/clang-format.py --changed
-   uv run scripts/clang-tidy.py --changed
+   cargo fmt --all -- --check
+   cargo clippy --locked --all-targets -- -D warnings
    uv run scripts/script-format.py --changed   # if a .py changed
    uv run scripts/script-lint.py --changed     # if a .py changed
    uv run scripts/build.py
    uv run scripts/test.py
    ```
 
-   If `sotto.exe` is running, its link fails: build `sotto_tests` and
-   `sotto-transcribe`, and say the app needs a restart to pick up the change.
+   Apply `cargo fmt` to changed Rust files as needed. Release binaries go
+   under build/cargo/release. Building leaves the running daemon alone.
    Fix every diagnostic, including pre-existing ones in touched files.
-   Suppress only with a rule-specific `NOLINTNEXTLINE(check)` and a reason.
-   A failing test means fixing the code, not loosening the test.
 6. **Latency and accuracy**: a recognition change runs
-   `uv run scripts/compare-with-wispr.py --count 100` before and after. A
+   `uv run scripts/compare-with-wispr.py --count 100 --show 0` before and after. A
    change to capture, the hotkey, the overlay or pasting needs a live check
    only the user can do: say exactly what to try.
 7. **Summary**:
@@ -51,7 +48,7 @@ test that reveals a bug outside the change.
    ### Fixes applied        [file:line] what and why
    ### Dead code removed    [file:line] what
    ### Docs updated         [file] what
-   ### Validation           format, tidy (fixed / suppressed with reasons),
+   ### Validation           format, Clippy (fixed / suppressed with reasons),
                             build, tests (count, new tests' cost), compare
    ### Flagged              noticed but not fixed, and why; anything that
                             looks unfinished; a rule AGENTS.md seems to lack

@@ -21,7 +21,7 @@ import subprocess
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-TRANSCRIBER = REPO_ROOT / "build" / "sotto-transcribe.exe"
+TRANSCRIBER = REPO_ROOT / "build" / "cargo" / "release" / "sotto-transcribe.exe"
 WISPR_EXPORT = Path(os.environ["LOCALAPPDATA"]) / "Sotto" / "wispr"
 
 
@@ -109,6 +109,11 @@ def main() -> None:
     encoding="utf-8",
     check=False,
   )
+
+  if completed.returncode or len(completed.stdout.splitlines()) != len(sample):
+    raise SystemExit(
+      f"Transcription incomplete. See sotto-transcribe.log (exit {completed.returncode})."
+    )
 
   total_errors = 0
   total_words = 0

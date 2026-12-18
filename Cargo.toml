@@ -1,0 +1,65 @@
+[package]
+name = "sotto"
+version = "0.1.0"
+edition = "2024"
+publish = false
+default-run = "sotto"
+
+# Both thin entry points delegate to the library, including all tests.
+# Empty binary test harnesses have no imports for the delay-loaded DLL.
+[[bin]]
+name = "sotto"
+path = "src/main.rs"
+test = false
+
+[[bin]]
+name = "sotto-transcribe"
+path = "src/bin/sotto-transcribe.rs"
+test = false
+
+[dependencies]
+anyhow = "1"
+chrono = "0.4"
+crossbeam-channel = "0.5"
+ogg = "0.9"
+opus = "0.4"
+serde_json = "1"
+tempfile = "3"
+
+[target.'cfg(windows)'.dependencies]
+png = "0.18"
+windows-core = "0.62"
+windows = { version = "0.62.2", features = [
+    "Win32_Devices_FunctionDiscovery",
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Media_Audio",
+    "Win32_Media_KernelStreaming",
+    "Win32_Media_Multimedia",
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Console",
+    "Win32_System_DataExchange",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_UI_Accessibility",
+    "Win32_UI_Controls",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_PropertiesSystem",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[build-dependencies]
+anyhow = "1"
+bindgen = "0.73"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"

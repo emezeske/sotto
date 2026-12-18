@@ -2,22 +2,21 @@
 
 Sotto is local push-to-talk dictation for Windows: hold Right Ctrl, speak,
 release, and the text is pasted into the focused app (the right Windows key
-does the same, quoting the selected text first). C++20 on plain Win32,
+does the same, quoting the selected text first). Rust 2024 on plain Win32,
 with speech recognition through sherpa-onnx. [README.md](README.md) covers
 the design, the threads, and evaluation against Wispr Flow.
 
 ## Hard rules
 
-- **Sotto is for one person on one machine: this Windows 11 PC.** It is
-  not general software. No code paths for older Windows versions, other
-  hardware or other users, and no options for what the owner has not asked
-  to vary. The simplest thing that is exactly right for this machine wins;
-  ordinary error handling still applies.
+- **Sotto is personal software.** Ship for the owner's Windows 11 desktop.
+  Keep recognition, dictation logic and storage independent of desktop APIs
+  so they can support other platforms later. Avoid speculative platform
+  abstractions and options the owner has not asked to vary.
 - **Latency is the product.** A change on the dictation path reports its
   effect on the `release to insert` time in `sotto.log`; a recognition change
   reports `scripts/compare-with-wispr.py` before and after.
 - **Handle every failure.** Check every return value (HRESULT, BOOL, null
-  handle, `std::error_code`); handle it or `Log` it. An unmet precondition (a
+  handle, Rust `Result`). Handle it or report it with `log!`. An unmet precondition (a
   missing model, no microphone) fails loudly: the tray icon turns purple and
   the log says why. No convenience fallback or escape hatch unless asked.
 - **Blocking waits take a finite timeout**, then log and propagate failure.
@@ -27,18 +26,16 @@ the design, the threads, and evaluation against Wispr Flow.
   on the UI thread**, which runs the hook: Windows silently removes a
   low-level hook whose callback is slow. Model work stays on the transcriber
   thread.
-- **Use only sherpa-onnx's C API.** Its C++ wrapper passes `std::string`
-  across the DLL boundary, which breaks a Debug build against the prebuilt
-  Release DLLs. The header vendored in `third_party/` matches
-  `SHERPA_ONNX_VERSION` in `CMakeLists.txt`; bump them together.
-- **Windows only, no frameworks**: no JUCE, Qt or similar. Win32, WASAPI and
-  COM directly.
+- **Use only sherpa-onnx's C API.** Keep the header in `third_party/` in
+  sync with the pinned archive and checksums in `scripts/fetch.py`.
+- **Use Windows APIs directly** through windows-rs for Win32, WASAPI and
+  COM. Keep desktop integration in `src/desktop/`.
 - **Dictation data is personal.** The history, the log, the dictionary and
   the Wispr Flow export live in `%LOCALAPPDATA%\Sotto`, never in the repo,
   and tests never touch that folder.
 - **Never weaken production code to make a test pass**; fix the caller.
 - **New behavior needs a new test**; a bug fix needs one that fails before
-  the fix. Never `GTEST_SKIP()` or `DISABLED_`: a test whose models are
+  the fix. Never skip or ignore a test: a test whose models are
   missing fails. Keep a test in proportion to the change.
 - **Never delete an existing comment** in a refactor, unless the change made
   it useless.
@@ -46,7 +43,7 @@ the design, the threads, and evaluation against Wispr Flow.
   noticed along the way is in scope: verify it and fix it, or ask when it
   needs a design decision.
 - **Every suppression names its rule and says why**:
-  `NOLINTNEXTLINE(check)`, `# noqa: RULE`, `# ty: ignore[rule]`.
+  `#[expect(lint, reason = "...")]`, `# noqa: RULE`, `# ty: ignore[rule]`.
 - **Line endings are solved** by `.gitattributes` and `.editorconfig`; never
   check or convert them.
 - **Edit with the Edit tool**, except a bulk mechanical change across many
@@ -55,28 +52,24 @@ the design, the threads, and evaluation against Wispr Flow.
 
 ## Commands
 
-Every script is Python and runs through uv: `uv run scripts/<name>.py`. A
-script's header is its manual and its `--help`. Never run cmake, ninja,
-clang-tidy, clang-format, ruff or ty directly; the wrappers pin versions and
-set up the environment.
+Run Python through uv. Each script's header is its manual and its `--help`.
+Use the wrappers for Ruff and ty to get the project's pinned versions.
 
-- Models, once: `cmake -P scripts/fetch-models.cmake`.
-- Build: `uv run scripts/build.py [target...]`. It sets up MSVC; the targets
-  are `sotto`, `sotto-transcribe` and `sotto_tests`. A running Sotto locks
-  `sotto.exe`, so linking it fails.
-- Run: `uv run scripts/run.py` stops the running Sotto through its normal
-  shutdown, builds everything and starts the new build; `--stop` only stops
-  it. It reports when shutdown hangs, which is a bug. Never kill Sotto with
-  `taskkill /F`: that leaves its tray icon behind.
-- Test: `uv run scripts/test.py [-- -R Filter]`. Never pipe it into grep or
-  tail: it prints the path of its transcript, so read that.
-- Diagnostics: `uv run scripts/clang-tidy.py <files>|--changed|--all`, the
-  IDE's own clangd checks.
-- Format: `uv run scripts/clang-format.py <files>|--changed|--all`.
-- Python: `uv run scripts/script-format.py` and
-  `uv run scripts/script-lint.py`, with the same flags.
-- Wispr Flow data: `uv run scripts/export-wispr-history.py`, then
-  `uv run scripts/compare-with-wispr.py`.
+- Fetch and verify models with `uv run scripts/fetch.py`. Cargo sets up
+  the pinned Windows speech runtime at build time.
+- Build with `uv run scripts/build.py [sotto|sotto-transcribe]`. With no
+  arguments this builds both release binaries under `build/cargo/release`.
+- `uv run scripts/run.py` builds, stages, requests normal shutdown, installs
+  into `build/` and starts the daemon. `--stop` only stops it. Investigate
+  shutdown hangs. Never use `taskkill /F`, which leaves a stale tray icon.
+- Test with `uv run scripts/test.py [-- filter]`. Read the saved transcript
+  instead of piping the run through grep or tail.
+- Check Rust with `cargo fmt --all -- --check` and
+  `cargo clippy --locked --all-targets -- -D warnings`.
+- Check Python with `uv run scripts/script-format.py --changed` and
+  `uv run scripts/script-lint.py --changed`.
+- For the Wispr Flow comparison run `uv run scripts/export-wispr-history.py`,
+  then `uv run scripts/compare-with-wispr.py`.
 
 ## Before calling a change done
 
@@ -93,34 +86,19 @@ set up the environment.
   diff. The review ends with `/polish`, which counts for that commit if
   nothing changes afterward.
 
-## C++ style
+## Rust style
 
-Google C++ style, plus the following.
-
-- Enforced by clang-tidy: `kConstant` names (every constexpr, namespace or
-  static const, and enumerator); braces on every `if`; `1.0F` and `1U`
-  suffixes; `[[nodiscard]]` on non-void non-mutators.
-- No invented abbreviations: `index` not `idx`, `buffer` not `buf`,
-  `command` not `cmd`. Field-standard terms (`dt`, `rms`, `vad`, `asr`) and
-  one-letter names in a two-line scope are fine. Never the word "helper".
-  Acronyms inside a name are words: `kVadWindowSamples`.
-- Locals are `auto`, brace-constructed: `auto config = Config{};`. When the
-  initializer doesn't state the type, name it on the left:
-  `void* bits = nullptr;`.
-- `const` wherever possible. Test a `std::optional` with `.has_value()`.
-- Early return and early continue over nesting.
-- Expose as little as possible in headers: an anonymous namespace in the
-  `.cc`, and nothing implemented in a `.h` beyond trivial accessors and
-  templates.
-- Delete copy and move unless you implement them.
-- Locks are `std::scoped_lock`, or `std::unique_lock` for a condition
-  variable.
-- A member that owns a thread is declared after everything the thread
-  touches, with a comment saying why: members are destroyed in reverse order,
-  and the thread runs until it is joined.
-- Text is UTF-8 in `std::string` inside Sotto and UTF-16 at the Win32
-  boundary (`text_encoding.h`); call the `W` APIs.
-- Logging is `Log("... {}", value)` from `log.h`, in `std::format` syntax.
+- Use rustfmt and Clippy. Prefer private modules and narrow interfaces.
+- No invented abbreviations. Use `index`, `buffer` and `command`.
+  Field-standard terms (`dt`, `rms`, `vad`, `asr`) and one-letter names
+  in a two-line scope are fine. Never the word "helper".
+- Prefer immutable bindings, early returns and early continues.
+- Keep unsafe blocks small and document why each use is safe. Give native
+  resources a single owner and release them through Drop.
+- Stop workers before releasing resources they can reach. Keep lock scopes
+  short and release guards before calling back into Windows.
+- Keep text in UTF-8 internally. Convert to UTF-16 at Win32 boundaries
+  and call the W APIs.
 - Use current, non-deprecated APIs. American spelling. No copyright headers.
 - Comments explain reasoning a competent reader could not infer, beside the
   decision: ordering requirements, ownership and lifetime, odd platform
@@ -140,11 +118,9 @@ from `scripts/script_common.py`.
 
 ## Tests
 
-- GoogleTest. A test sits beside its code as `foo_test.cc` and builds into
-  the one `sotto_tests` binary; shared fixtures are in `src/testing/`.
-- A test's files go in a `testing::ScopedTempDirectory`, and its config comes
-  from `testing::TestConfig()`, which points at the repo's models and nowhere
-  in the user's data.
+- Keep Rust tests next to their implementation. Put Python tests beside
+  their scripts. Use temporary directories for all mutable test data and
+  point model tests at the repo's models.
 - Test time is paid on every run: measure an added or changed test's runtime
   and keep its coverage worth the cost.
 
