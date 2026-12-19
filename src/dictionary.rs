@@ -4,6 +4,7 @@ use std::{cmp::Reverse, collections::HashMap, fs, path::Path};
 pub struct Dictionary {
     terms: Vec<String>,
     replacements: Vec<(String, String)>,
+    contextual: Vec<(String, String)>,
 }
 
 fn word(byte: u8) -> bool {
@@ -59,7 +60,43 @@ impl Dictionary {
         }
     }
 
+    // Check the actual transcript. An alias like "open git" can overlap
+    // a personal correction for "git hub" even though neither contains the other.
+    fn personal_spans<'a>(
+        &'a self,
+        text: &'a str,
+    ) -> impl Iterator<Item = std::ops::Range<usize>> + Clone {
+        text.char_indices()
+            .filter(|&(at, _)| at == 0 || !word(text.as_bytes()[at - 1]))
+            .flat_map(move |(at, _)| {
+                self.terms
+                    .iter()
+                    .chain(self.replacements.iter().map(|(from, _)| from))
+                    .filter(move |phrase| matches_prefix(&text[at..], phrase))
+                    .map(move |phrase| at..at + phrase.len())
+            })
+    }
+
     pub fn apply(&self, text: &str) -> String {
+        let mut personal = self.personal_spans(text).peekable();
+        let mut allowed = |start: usize, error: &str, term: &str| {
+            while personal.next_if(|span| span.end <= start).is_some() {}
+            let end = start + error.len();
+            if personal.peek().is_none_or(|span| span.start >= end) {
+                return true;
+            }
+            // An already punctuated filename can take its personal case,
+            // provided that it overlaps no other personal phrase.
+            term.eq_ignore_ascii_case(error)
+                && !term.contains(' ')
+                && term
+                    .rsplit_once('.')
+                    .is_some_and(|(stem, extension)| !stem.is_empty() && !extension.is_empty())
+                && personal
+                    .clone()
+                    .take_while(|span| span.start < end)
+                    .all(|span| span == (start..end))
+        };
         let mut result = String::with_capacity(text.len());
         let mut at = 0;
         while at < text.len() {
@@ -70,6 +107,11 @@ impl Dictionary {
                     .replacements
                     .iter()
                     .find(|(error, _)| matches_prefix(rest, error))
+                    .or_else(|| {
+                        self.contextual.iter().find(|(error, term)| {
+                            matches_prefix(rest, error) && allowed(at, error, term)
+                        })
+                    })
             {
                 result.push_str(term);
                 at += error.len();
@@ -86,53 +128,46 @@ impl Dictionary {
     // this utterance. Only plain words reach the per-stream scoring syntax.
     pub fn context(&mut self, lines: &[String], tokens: &str) -> String {
         let mut extra = Self::default();
-        let mut replacements = Vec::new();
+        let mut replacements = HashMap::new();
         let valid = |s: &str| {
             !s.is_empty()
                 && s.len() <= 64
                 && s.chars().any(char::is_alphabetic)
                 && s.chars().all(|c| c.is_alphanumeric() || " ._-".contains(c))
         };
-        for line in lines.iter().take(64) {
+        for line in lines.iter().take(256) {
             if line.len() > 192 || line.chars().any(char::is_control) {
                 continue;
             }
             let (term, errors) = line.split_once("<-").unwrap_or((line, ""));
             let term = term.trim();
-            if !valid(term)
-                || self
-                    .terms
-                    .iter()
-                    .chain(&extra.terms)
-                    .any(|t| t.eq_ignore_ascii_case(term))
-            {
+            if !valid(term) {
                 continue;
             }
-            extra.terms.push(term.to_owned());
+            // An existing hotword can still have a new spoken form in
+            // context, e.g. "agents dot md". Keep the owner's spelling.
+            let spelling = self.terms.iter().find(|t| t.eq_ignore_ascii_case(term));
+            if spelling.is_none() && !extra.terms.iter().any(|t| t.eq_ignore_ascii_case(term)) {
+                extra.terms.push(term.to_owned());
+            }
+            let term = spelling.map_or(term, String::as_str);
             for error in errors.split(',').map(str::trim).filter(|e| valid(e)) {
-                // A longer project phrase must not win over a personal
-                // name or a correction inside the phrase.
-                if !error.char_indices().any(|(at, _)| {
-                    (at == 0 || !word(error.as_bytes()[at - 1]))
-                        && self
-                            .terms
-                            .iter()
-                            .chain(self.replacements.iter().map(|(from, _)| from))
-                            .any(|phrase| matches_prefix(&error[at..], phrase))
-                }) {
-                    replacements.push((error.to_owned(), term.to_owned()));
-                }
+                // Two spellings for the same spoken phrase cancel out.
+                replacements
+                    .entry(error.to_ascii_lowercase())
+                    .and_modify(|known| {
+                        if *known != Some(term) {
+                            *known = None;
+                        }
+                    })
+                    .or_insert(Some(term));
             }
         }
-        for (error, term) in &replacements {
-            if !replacements
-                .iter()
-                .any(|(other, t)| error.eq_ignore_ascii_case(other) && t != term)
-            {
-                self.replacements.push((error.clone(), term.clone()));
-            }
-        }
-        self.replacements
+        self.contextual = replacements
+            .into_iter()
+            .filter_map(|(error, term)| Some((error, term?.to_owned())))
+            .collect();
+        self.contextual
             .sort_by_key(|(error, _)| Reverse(error.len()));
         extra
             .hotwords(tokens)
@@ -224,6 +259,83 @@ mod tests {
             "Deck Sotto shared"
         );
         assert_eq!(hints, "▁ S o t t o");
+    }
+
+    #[test]
+    fn contextual_aliases_cannot_replace_part_of_a_personal_phrase() {
+        let mut dictionary = Dictionary::parse("AGENTS.md\nGitHub <- git hub\nFoo Bar");
+        dictionary.context(
+            &[
+                "agents.md <- agents".into(),
+                "OpenGit <- open git".into(),
+                "Bar.rs <- bar dot rs".into(),
+                "NewFoo <- new foo".into(),
+                "Nu <- new".into(),
+            ],
+            "",
+        );
+        assert_eq!(
+            dictionary.apply("Open AGENTS.md, open git hub, new Foo Bar dot rs"),
+            "Open AGENTS.md, open GitHub, Nu Foo Bar dot rs"
+        );
+        assert_eq!(
+            dictionary.apply("agents, open git repo, other bar dot rs"),
+            "AGENTS.md, OpenGit repo, other Bar.rs"
+        );
+    }
+
+    #[test]
+    fn exact_filename_alias_restores_only_the_personal_spelling() {
+        let personal =
+            Dictionary::parse("AGENTS.md\nDeck\nMy AGENTS.md\nAGENTS.md guide\nDr. Smith\nA.M.");
+        let mut session = personal.clone();
+        let hints = [
+            "agents.MD <- AGENTS dot md, AGENTS.md".into(),
+            "Deck <- Deck".into(),
+            "Dr. Smith <- dr. smith".into(),
+            "A.M. <- a.m.".into(),
+        ];
+        session.context(&hints, "");
+        assert_eq!(
+            session.apply("See agents.md, agents dot md, deck."),
+            "See AGENTS.md, AGENTS.md, deck."
+        );
+        assert_eq!(
+            session.apply("My agents.md, agents.md guide"),
+            "My agents.md, agents.md guide"
+        );
+        assert_eq!(personal.apply("agents.md"), "agents.md");
+        assert_eq!(session.apply("dr. smith a.m."), "dr. smith a.m.");
+
+        let mut conflict = Dictionary::parse("AGENTS.md\nMarkdown <- md");
+        conflict.context(&hints, "");
+        assert_eq!(conflict.apply("agents.md"), "agents.Markdown");
+    }
+
+    #[test]
+    fn file_spellings_are_local_and_respect_personal_terms() {
+        let personal = Dictionary::parse("AGENTS.md\nDeck <- dek");
+        let mut session = personal.clone();
+        let mut hints = vec![String::from("Noise"); 252];
+        hints.extend([
+            "agents.md <- agents dot md".into(),
+            "Deck.rs <- deck dot rs, dek dot rs".into(),
+            "Main.rs <- main dot rs".into(),
+            "main.rs <- Main dot RS".into(),
+        ]);
+        hints.push("Late.rs <- late dot rs".into());
+        let tokens =
+            fs::read_to_string(crate::speech::Config::default().model.join("tokens.txt")).unwrap();
+        assert_eq!(session.context(&hints, &tokens).split('/').count(), 3);
+        assert_eq!(
+            session.apply("Agents dot MD, main dot rs. late dot rs"),
+            "AGENTS.md, main dot rs. late dot rs"
+        );
+        assert_eq!(
+            session.apply("deck dot rs dek dot rs"),
+            "deck dot rs Deck dot rs"
+        );
+        assert_eq!(personal.apply("agents dot md"), "agents dot md");
     }
 
     #[test]

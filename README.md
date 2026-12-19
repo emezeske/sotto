@@ -116,8 +116,11 @@ If the receipt is missing, check the draft before pasting. Sotto never
 retries a write that might already have succeeded. The tray also keeps
 the last ten dictations available to copy.
 
-Deck can provide up to 64 vocabulary hints for one dictation, including
-entries from a project's `.deck/dictionary.txt`. Personal corrections take
+Deck can provide up to 256 vocabulary hints for one dictation. At most
+24 come from the active conversation, including filenames mentioned by
+either participant. The rest are available for `.deck/dictionary.txt`.
+For example, saying "resampler dot rs" can produce `Resampler.rs` after
+the agent mentions that file. Personal corrections take
 priority. Sotto keeps audio, recognition context and partial text on the
 computer with the microphone. Deck can send the completed edit to the
 host that owns the draft. Other applications still use clipboard paste.

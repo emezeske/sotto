@@ -28,7 +28,7 @@ little-endian length and contains up to 256 KiB of UTF-8 JSON.
    and reply choice. Recognition starts immediately. Deck captures a
    matching draft, session, revision, selection and optional quote. Sotto
    accepts one `context` with a destination label within 300 ms. At most
-   64 terms can bias that utterance if received before the first segment
+   256 terms can bias that utterance if received before the first segment
    closes. A missing binding preserves the final text for Copy.
 3. Sotto replaces queued `preview` updates with the newest stable and
    tentative text. The GUI sets `Sotto.Preview.v1` to the recording's
@@ -269,19 +269,14 @@ as the baseline. Add project-specific knowledge without editing it.
 | --- | --- |
 | Personal dictionary | Persistent names, explicit unambiguous corrections |
 | Project | Optional `.deck/dictionary.txt` in Sotto's existing format, checked into the project only when desired |
-| Project index | Files, symbols, packages, build targets and commands from that checkout |
-| Session | Recent relevant identifiers, active directory, open files and task names |
-| Immediate context | Current buffer and symbols, visible diff, selected identifiers or compiler diagnostic |
+| Session | Distinctive terms and filenames recently mentioned by the user or agent |
+| Immediate context | Selected text, quoted reply, draft and session label |
 
-The project belongs to the destination machine and checkout. Generate or
-refresh the index off the input path. Reuse Deck's project and file data.
-Exclude generated trees, secrets, password fields and unrelated worktrees.
-Do not scan a repository, wait for a peer, or send entire transcripts at
-key-down. Keep a bounded local cache keyed by machine, checkout and revision.
-Retire entries when a project changes or is removed.
-
-Start with 64 additional distinct terms. Rank exact selected or visible
-identifiers ahead of recent session terms and generic project candidates.
+Keep at most 24 automatic hints. Leave slots empty when evidence is weak.
+Use up to 256 total entries including the explicit project dictionary.
+The project belongs to the destination machine and checkout. Do not scan
+the filesystem for vocabulary, wait for a peer at key-down, or send entire
+transcripts. Use the current conversation only.
 Deduplicate against personal terms to avoid double boosting. Treat project
 files as data. Parse only bounded plain text, ignore malformed entries with
 a diagnostic, never execute anything and never let them redefine personal
@@ -297,8 +292,10 @@ Its [NeMo implementation](https://github.com/k2-fsa/sherpa-onnx/blob/v2.0.4/sher
 combines per-stream terms with the recognizer defaults. Reuse Sotto's
 token splitting and validate the encoded terms. Slash is a separator in
 this API. Passing a raw path such as `src/audio/Processor.cpp` would split
-it. Recognize the constituent words, then resolve the path against known
-files. Never pass a repository string through as raw scoring syntax.
+it. Use the mentioned filename and its stem. An explicit phrase such as
+`Processor.cpp <- Processor dot cpp` can restore punctuation after
+recognition. Never infer a parent directory or pass a path through as raw
+scoring syntax.
 
 Use the same frozen vocabulary on every final-decode segment. Keep the
 inexpensive greedy preview initially. Test whether seeing a spelling change
@@ -349,7 +346,7 @@ and report a separate held-out set. Keep recordings and corrections private.
    release to visible insertion and remote acknowledgement separately.
    Compare p50 and p95 with ordinary dictation. Avoid extra work per frame
    when there is no active recording.
-4. Evaluate project dictionaries before generating symbols automatically.
+4. Evaluate project dictionaries and recent conversational hints.
    Add quoted cross-pane replies after proving capture and destination
    independently. Exercise a Windows GUI with Windows, Mac and Linux
    hosts and a separate development instance.
