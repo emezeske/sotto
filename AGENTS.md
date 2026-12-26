@@ -51,9 +51,8 @@ the design, the threads, and evaluation against Wispr Flow.
   `#[expect(lint, reason = "...")]`, `# noqa: RULE`, `# ty: ignore[rule]`.
 - **Line endings are solved** by `.gitattributes` and `.editorconfig`; never
   check or convert them.
-- **Edit with the Edit tool**, except a bulk mechanical change across many
-  files: script that, then check `git diff`. A Python script that writes
-  files on Windows passes `newline=""`.
+- **A Python script that writes files on Windows passes `newline=""`**, or
+  it turns LF files into CRLF.
 
 ## Commands
 
